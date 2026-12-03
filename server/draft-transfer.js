@@ -1,0 +1,32 @@
+const conflict=message=>Object.assign(Error(message),{status:409});
+const uncertain='웹메일 임시보관함에서 저장 결과를 확인해 주세요.';
+
+export function recoverDraftTransfers(db) {
+  const update=db.prepare("UPDATE work.records SET value=json_set(value,'$.status',?,'$.sendError',?) WHERE kind LIKE 'pop3/%/drafts' AND json_extract(value,'$.status')=?");
+  update.run('local',null,'preparing_transfer');
+  update.run('save_unknown',uncertain,'saving_remote');
+}
+
+export async function transferDraft({workspace,account},id,input,save,emit,onSaved=()=>{}) {
+  if (!account || input?.from!==account) throw Error('초안을 전달할 메일 계정을 확인해 주세요.');
+  const current=workspace.get('drafts',id);
+  if (!current) throw Object.assign(Error('초안을 찾을 수 없습니다.'),{status:404});
+  if (current.status==='saved') return current;
+  if (current.status!=='local') throw conflict('현재 상태에서는 이 초안을 전달할 수 없습니다.');
+  if (current.updatedAt!==input.updatedAt) throw conflict('초안이 변경되었습니다. 다시 열어 확인해 주세요.');
+  const {subject,body,to}=input;
+  if (typeof subject!=='string' || !subject.trim() || subject.length>1000 || /[\r\n\0]/.test(subject) ||
+      typeof body!=='string' || !body.trim() || body.length>50000) throw Error('초안 제목과 본문을 확인해 주세요.');
+  if (typeof to!=='string' || to && (to.length>254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to))) throw Error('받는 사람의 메일 주소를 확인해 주세요.');
+  const draft={...current,to,subject,body,updatedAt:new Date().toISOString(),sendError:null};
+  workspace.put('drafts',{...draft,status:'preparing_transfer'});emit();
+  let remote;
+  try {
+    remote=await save(draft,()=>workspace.put('drafts',{...draft,status:'saving_remote'}));
+  } catch(error) {
+    workspace.put('drafts',{...draft,status:error.code==='draft_save_unknown'?'save_unknown':'local',sendError:error.message});
+    emit();throw error;
+  }
+  const result=workspace.put('drafts',{...draft,...remote,status:'saved'});
+  emit();onSaved();return result;
+}

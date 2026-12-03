@@ -1,0 +1,74 @@
+.mms-home { container-type: inline-size; color: #172d50; }
+.home-hero {
+  position: relative; isolation: isolate; overflow: hidden; display: grid;
+  grid-template-columns: 1.08fr 1fr; align-items: center; min-height: 370px;
+  padding: clamp(28px, 4.4cqw, 72px); border: 1px solid #d8e5fc; border-radius: 16px;
+  background: linear-gradient(108deg, #fbfdff 12%, #edf4ff 57%, #d5e4ff);
+}
+.home-hero::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  background-image: radial-gradient(#84a4d9 1px, transparent 1px);
+  background-size: 16px 16px; opacity: .4; mask-image: linear-gradient(100deg, transparent 20%, black);
+}
+.home-intro { position: relative; z-index: 1; }
+.home-wordmark { color: #476697; font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+.home-intro h1 { font-size: clamp(32px, 4cqw, 62px); letter-spacing: -.065em; line-height: 1.18; margin: 20px 0 16px; }
+.home-intro em { color: #305fd3; font-style: normal; }
+.home-intro p { color: #495e7d; font-size: clamp(13px, 1.2cqw, 16px); line-height: 1.85; word-break: keep-all; }
+.home-primary { display: inline-flex; align-items: center; gap: 22px; margin-top: 20px; background: #305fd3; color: white; border-radius: 7px; padding: 13px 18px; font-weight: 650; }
+.home-primary:hover { background: #214eaf; }
+.mail-art { position: relative; width: min(100%, 460px); aspect-ratio: 1.47; justify-self: center; }
+.mail-orbit { position: absolute; inset: 18% -4% 11%; transform: rotate(-23deg); border: 1px solid #a4bfee; border-radius: 50%; }
+.mail-orbit::before,.mail-orbit::after { content:''; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #6f99ee; }
+.mail-orbit::before { left: 18%; top: 8%; }
+.mail-orbit::after { right: 6%; bottom: 22%; }
+.art-stage { position: absolute; inset: 0; transition: transform .45s ease-out; }
+.mail-art:hover .art-stage { transform: translateY(-4px) rotate(2deg); }
+.art-envelope { position: absolute; width: 48%; height: 48%; left: 25%; top: 36%; border-radius: 12px; transform: rotate(-10deg); background: #537bd7; box-shadow: 0 19px 28px -14px #496dbf92; }
+.art-paper { position: absolute; inset: -19% 7% 23%; border-radius: 8px; border: 1px solid #c2d4f4; background: white; }
+.paper-back { transform: translate(6%, -8%) rotate(12deg); background: #eef4ff; }
+.paper-front { padding: 12% 10%; transform: rotate(3deg); animation: mail-file 7s ease-in-out infinite; }
+.art-paper i { display: block; width: 70%; height: 5%; min-height: 3px; margin: 0 0 5%; background: #d7e4f9; border-radius: 4px; }
+.art-paper i:first-child { width: 36%; background: #82a8ed; }
+.envelope-pocket { position: absolute; inset: 0; display: grid; place-items: end center; padding-bottom: 11%; color: white; border-radius: inherit; clip-path: polygon(0 0, 50% 43%, 100% 0, 100% 100%, 0 100%); background: conic-gradient(from 48deg at 50% 44%, #4479e8 0deg 87deg, #5588ee 88deg 186deg, #628ff2 187deg); }
+.loose-mail { position: absolute; display: grid; place-items: center; color: #7295d3; background: #ffffffcc; border: 1px solid #bbcff0; border-radius: 7px; }
+.loose-mail svg { width: 68%; height: 68%; stroke-width: 1; }
+.loose-back { width: 13%; height: 15%; left: 9%; top: 14%; transform: rotate(-21deg); }
+.loose-front { width: 17%; height: 18%; left: 0; top: 38%; transform: rotate(13deg); }
+.sorted-mail { position: absolute; display: flex; gap: 9px; align-items: center; padding: 9px 14px 9px 9px; background: #fff; border: 1px solid #d4e1f5; border-radius: 10px; font-weight: 700; font-size: clamp(11px, 1.2cqw, 15px); box-shadow: 0 8px 17px #253b7614; animation: mail-sort 7s ease-in-out infinite; }
+.sorted-mail span { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; }
+.sorted-mail svg { width: 15px; }
+.sorted-reply { right: 0; top: 24%; color: #345bb4; }
+.sorted-reply span { background: #e9f0ff; }
+.sorted-task { right: 3%; bottom: 9%; color: #26786b; animation-delay: 1s; }
+.sorted-task span { background: #e2f5ed; }
+@keyframes mail-file { 0%, 75%, 100% { transform: translateY(0) rotate(3deg); } 38% { transform: translateY(-11%) rotate(-1deg); } }
+@keyframes mail-sort { 0%, 75%, 100% { transform: translate(0,0); } 48% { transform: translate(4px,-5px); } }
+.home-guides { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 20px; }
+.home-guide { padding: clamp(20px, 2.5cqw, 34px); background: white; border: 1px solid var(--line); border-radius: 12px; }
+.home-guide h2 { display: flex; align-items: center; gap: 10px; font-size: 18px; margin: 0 0 24px; }
+.home-guide h2 svg { color: #4c71ad; }
+.home-guide strong { font-size: 14px; }
+.setup-steps { margin: 0; padding-left: 22px; }
+.setup-steps li { padding-left: 5px; }
+.setup-steps li + li { margin-top: 15px; }
+.setup-steps li::marker { color: #567bb8; font-size: 12px; font-weight: 700; }
+.setup-steps p,.home-shortcuts small { font-size: 12px; line-height: 1.7; color: #56677e; }
+.setup-steps p { margin: 3px 0 0; overflow-wrap: anywhere; }
+.setup-steps code { color: #364b6a; }
+.setup-steps button { display: inline-flex; align-items: center; gap: 5px; margin-top: 10px; color: var(--blue); font-weight: 650; font-size: 12px; }
+.home-shortcuts button { width: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; text-align: left; gap: 13px; padding: 16px 4px; border-top: 1px solid var(--line); }
+.home-shortcuts button:hover { color: var(--blue); background: #f8faff; }
+.shortcut-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #eef4fc; color: #5879ad; }
+.home-shortcuts small { display: block; margin-top: 3px; }
+@container (max-width: 650px) {
+  .home-hero,.home-guides { grid-template-columns: 1fr; }
+  .home-intro p br { display: none; }
+  .mail-art { width: min(100%, 330px); margin-top: 10px; }
+  .home-primary { margin-top: 12px; }
+  .sorted-mail { padding: 5px 8px; gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .paper-front,.sorted-mail { animation: none; }
+  .mail-art .art-stage { transition: none; transform: none; }
+}

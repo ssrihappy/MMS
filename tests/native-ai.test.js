@@ -1,0 +1,55 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { Writable } from 'node:stream';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, delimiter } from 'node:path';
+import { createNativeAI } from '../server/native-ai.js';
+
+test('Gemini discovers signed-in models and extracts the final reply from the Antigravity CLI stream', async t=>{
+  const directory=mkdtempSync(join(tmpdir(),'mms-native-ai-'));
+  const binary=join(directory,process.platform==='win32'?'agy.exe':'agy');
+  writeFileSync(binary,'');
+  const originalPath=process.env.PATH;
+  process.env.PATH=directory+delimiter+originalPath;
+  let signedIn=false, message;
+  const model='gemini-fixture-low';
+  const stub=t.mock.method(childProcess,'execFile',(file,args,options,callback)=>{
+    assert.equal(file,binary);
+    let input='';
+    const stdin=new Writable({
+      write(chunk,encoding,done){input+=chunk;done();},
+      final(done){
+        if(args[0]==='models')callback(signedIn?null:Error('login required'),model+'    Gemini fixture (Low)\n');
+        else{
+          assert.equal(args[args.indexOf('--model')+1],model);
+          assert.equal(args[args.indexOf('--effort')+1],'low');
+          assert.equal(args[args.indexOf('--input-format')+1],'stream-json');
+          assert.equal(args.includes('private fixture'),false);
+          message=JSON.parse(input);
+          callback(null,'{"event":"init"}\n{"event":"result","result":{"status":"SUCCESS","response":"reply"}}\n');
+        }
+        done();
+      }
+    });
+    return {stdin};
+  });
+  syncBuiltinESMExports();
+  try{
+    const ai=createNativeAI(directory);
+    await assert.rejects(ai.check('gemini'));
+    assert.equal(ai.status.gemini.connected,false);
+    signedIn=true;
+    assert.deepEqual(await ai.check('gemini'),[{id:model,name:'Gemini fixture (Low)'}]);
+    assert.equal(ai.status.gemini.connected,true);
+    assert.equal(await ai.text('gemini',model,'Extract tasks',{body:'private fixture'},'low'),'reply');
+    assert.equal(message.event,'user');
+    assert.match(message.message.content,/Extract tasks\n.*private fixture/);
+  }finally{
+    process.env.PATH=originalPath;
+    stub.mock.restore();
+    syncBuiltinESMExports();
+  }
+});

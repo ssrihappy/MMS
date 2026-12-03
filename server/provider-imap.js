@@ -1,0 +1,53 @@
+import {ImapFlow} from 'imapflow';
+import nodemailer from 'nodemailer';
+import {loginName,mailProviders} from '../shared/mail-providers.js';
+import {importMailbox} from './pop3.js';
+import {initializeMailHistory} from './mail-history.js';
+
+export async function withImap(provider,email,password,operation) {
+  const client=new ImapFlow({host:mailProviders[provider].imap,port:993,secure:true,logger:false,
+    auth:{user:loginName(provider,email),pass:password},tls:{minVersion:'TLSv1.2',rejectUnauthorized:true},
+    connectionTimeout:10000,greetingTimeout:10000,socketTimeout:30000,disableAutoIdle:true});
+  client.on('error',()=>client.close());
+  try {
+    await client.connect();
+    return await operation(client);
+  } catch (error) {
+    if (error.authenticationFailed) throw Object.assign(Error('IMAP 로그인에 실패했습니다. 앱 비밀번호와 IMAP 사용 설정을 확인해 주세요.'),{code:'mail_login_required'});
+    throw error;
+  } finally {client.close();}
+}
+
+export async function importImapInbox(client,workspace,email,limit) {
+  const box=await client.mailboxOpen('INBOX',{readOnly:true});
+  const {inboxSince}=initializeMailHistory(workspace);
+  async function fetchPart(uid,field) {
+    const message=await client.fetchOne(uid,{[field]:true},{uid:true});
+    if (!message?.[field]) throw Error('메일 원문을 읽지 못했습니다. 다시 동기화해 주세요.');
+    return message[field];
+  }
+  return importMailbox({source:'imap',async list(){
+    const uids=await client.search(inboxSince?{since:new Date(inboxSince)}:{all:true},{uid:true});
+    if (!Array.isArray(uids)) throw Error('받은메일함 목록을 읽지 못했습니다.');
+    return uids.sort((a,b)=>b-a).map(number=>({number,uid:'imap:'+box.uidValidity+':'+number}));
+  },headers:uid=>fetchPart(uid,'headers'),read:uid=>fetchPart(uid,'source')},workspace,email,limit);
+}
+
+export async function appendDraft(client,provider,email,draft,beforeWrite) {
+  const folders=await client.list();
+  const folder=folders.find(f=>f.specialUse==='\\Drafts') || folders.find(f=>/^(drafts?|임시(?:저장|보관|편지|메일)함?)$/i.test(f.name));
+  if (!folder) throw Error('IMAP 임시보관함을 찾을 수 없습니다.');
+  const {message}=await nodemailer.createTransport({streamTransport:true,buffer:true,newline:'windows'}).sendMail({
+    from:email,to:draft.to,subject:draft.subject,text:draft.body,
+    inReplyTo:draft.messageId || undefined,references:draft.messageId || undefined
+  });
+  beforeWrite();
+  try {
+    const receipt=await client.append(folder.path,message,['\\Draft']);
+    if (!receipt) throw Error();
+  } catch (error) {
+    if (['NO','BAD'].includes(error.responseStatus)) throw Error('메일 서버가 임시저장을 거절했습니다.');
+    throw Object.assign(Error('웹메일 임시보관함에서 저장 결과를 확인해 주세요.'),{code:'draft_save_unknown'});
+  }
+  return {remoteUrl:provider==='gmail'?'https://mail.google.com/mail/?authuser='+encodeURIComponent(email)+'#drafts':mailProviders.naver.web};
+}

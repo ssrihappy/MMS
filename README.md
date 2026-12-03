@@ -1,0 +1,44 @@
+# MMS · My Mail Secretary
+
+MMS는 메일에서 회신할 내용과 할 일을 찾아 브리핑으로 보여 주는 개인용 앱입니다. 메일 계정 없이도 할 일, 캘린더, Markdown 메모를 쓸 수 있습니다. Windows PC 또는 Linux 컨테이너에서 서버를 실행하고 브라우저로 접속합니다.
+
+![메일 계정 연결 전의 오늘의 브리핑](docs/images/briefing.png)
+
+## 설치
+
+| 환경 | 시작 방법 |
+| --- | --- |
+| Windows x64 | 릴리스의 `MMS-Setup-0.1.0-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
+| Linux 또는 LXC | Node.js 24.2 이상과 npm을 준비한 뒤 릴리스의 `mms-mail-secretary-0.1.0.tgz`를 설치하고 `mms start`를 실행합니다. |
+| 소스에서 실행 | Node.js 24.2 이상에서 `npm ci`, `npm run build`, `npm start`를 차례로 실행합니다. |
+
+브라우저 주소는 `http://127.0.0.1:4317`입니다. LXC는 SSH 터널로 연결합니다. 첫 실행 때 전용 데이터 폴더에 SQLite 저장소를 만듭니다. 초기 표시 이름은 **사용자**이며 메일, 계정, 초안, 일정, 할 일과 메모는 모두 0건입니다.
+
+[배포 파일](https://github.com/ssrihappy/MMS/releases) · [Windows 및 LXC 설치 안내](docs/INSTALL.md) · [화면으로 보는 사용법](docs/USAGE.md)
+
+## 주요 기능
+
+- Mailplug, Gmail, 네이버 메일의 수신 계정과 발신 계정을 선택합니다.
+- 오늘의 브리핑에서 회신할 메일을 보고 할 일, 일정, 초안으로 이어서 작업합니다.
+- 받은 메일 상세에서 **한국어로 번역**을 누르면 제목과 본문을 한국어로 읽고 원문으로 돌아갈 수 있습니다.
+- 회신 대기 목록에서 보낸 메일을 확인하고 리포지토리에 메일 원문을 보관합니다.
+- 메모장에 Markdown을 작성하고 변경 전 버전을 불러옵니다.
+- AI를 연결하면 분류, 작성·번역, 기타 업무에 사용할 모델을 각각 지정할 수 있습니다.
+
+## 개발 및 패키징
+
+```sh
+npm ci
+npm run build
+npm test
+npm run release:cli
+```
+
+브라우저 테스트에는 Google Chrome이 필요합니다. Windows 설치 파일은 x64 Windows에서 서명된 Node.js와 NSIS 3를 사용해 만듭니다. 다음 명령은 CLI 패키지와 EXE를 `artifacts/`에 생성합니다.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -MakeNSIS 'C:\Program Files (x86)\NSIS\makensis.exe'
+```
+
+패키징 스크립트는 새 임시 폴더에서 화면을 빌드하고 잠금 파일로 런타임 의존성을 설치합니다. 운영 중인 데이터 폴더는 배포에 사용하지 않습니다. Windows 설치본은 사용자별 DPAPI로 자격증명을 보호합니다. Linux에서는 메일 앱 비밀번호와 OAuth 토큰을 메모리에 보관하므로 서버를 재시작한 후 다시 인증합니다.
+
