@@ -59,6 +59,66 @@ mms start
 "$HOME/.local/bin/mms" start
 ```
 
+## 설치 경로 확인하기
+
+LXC에 설치했다면 해당 컨테이너의 콘솔을 엽니다. npm 명령은 MMS를 설치한 사용자로 실행합니다. 전역 설치 명령인 `npm install -g`는 어느 작업 폴더에서든 실행할 수 있습니다.
+
+| 설치 방법 | MMS 프로그램 폴더 | 첫 실행 시 기본 데이터 폴더 |
+| --- | --- | --- |
+| Linux 또는 LXC에서 `npm install -g` | `$(npm root -g)/mms-mail-secretary` | `~/.local/share/mms` |
+| Linux에서 `--prefix "$HOME/.local"`로 설치 | `~/.local/lib/node_modules/mms-mail-secretary` | `~/.local/share/mms` |
+| LXC 설치기로 `mms-lxc.service` 등록 | `/opt/mms-lxc/` 아래 버전별 폴더의 `app/` | `/var/lib/mms` |
+| Windows EXE 설치 | `%LOCALAPPDATA%\Programs\MMS\app` | `%LOCALAPPDATA%\MMS\data` |
+| 소스에서 `npm start` | 복제한 저장소의 `package.json`이 있는 폴더 | 저장소의 `data/` |
+
+### Linux에서 npm 설치 위치 찾기
+
+`npm install -g`로 설치했다면 아래 세 줄이 차례로 **실행 명령의 위치**, **명령이 가리키는 실제 파일**(`bin/mms.mjs`), **패키지 폴더**를 보여 줍니다. nvm을 사용한다면 설치할 때 사용한 Node.js 버전을 먼저 선택합니다.
+
+```sh
+command -v mms
+readlink -f "$(command -v mms)"
+ls -d "$(npm root -g)/mms-mail-secretary"
+```
+
+설치할 때만 `--prefix "$HOME/.local"`을 지정했다면 실행 명령은 `~/.local/bin/mms`입니다. 그 설치의 패키지 폴더는 다음 명령으로 확인합니다. [npm 전역 설치 폴더 안내](https://docs.npmjs.com/cli/v11/configuring-npm/folders/)
+
+```sh
+ls -d "$(npm root -g --prefix "$HOME/.local")/mms-mail-secretary"
+```
+
+### 프로그램과 데이터를 원하는 폴더에 두기
+
+예를 들어 Linux에서 프로그램을 `~/apps/mms` 아래에 설치하고 메일과 메모를 `~/mms-data`에 저장하려면 다음 두 줄을 실행합니다.
+
+```sh
+npm install -g --prefix "$HOME/apps/mms" https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz
+"$HOME/apps/mms/bin/mms" start --data-dir "$HOME/mms-data"
+```
+
+다시 시작할 때는 두 번째 줄을 사용합니다. Linux CLI는 `--data-dir`을 우선 적용하고, 생략하면 `MMS_DATA_DIR`을 사용합니다. 둘 다 지정하지 않았을 때 `XDG_DATA_HOME`이 절대 경로이면 그 아래의 `mms/`를 사용하고, 그 외에는 `~/.local/share/mms`를 사용합니다.
+
+데이터 폴더에는 첫 실행 후 `mms.sqlite`, `workspace.sqlite`, `accounts.sqlite`가 생깁니다. 빈 폴더를 지정하면 새 데이터베이스로 시작합니다. 기존 기록을 옮기려면 서버를 멈추고 데이터 폴더 전체를 새 위치에 복사한 뒤 그 경로로 시작합니다.
+
+### LXC 서비스 또는 Windows 설치본의 실제 경로 찾기
+
+LXC 설치기를 사용했다면 컨테이너 콘솔에서 다음 명령을 실행합니다. `FragmentPath`는 서비스 파일 `/etc/systemd/system/mms-lxc.service`를 가리킵니다. `ExecStart`에는 서비스가 시작할 때 쓰는 Node.js와 MMS의 전체 경로 및 `--data-dir` 값이 표시됩니다.
+
+```sh
+systemctl show mms-lxc.service -p FragmentPath -p ExecStart
+ls -ld /var/lib/mms
+```
+
+예를 들어 x86-64용 MMS 0.1.0의 프로그램 폴더는 `/opt/mms-lxc/mms-0.1.0-node-24.23.0-x64/app/`입니다. Proxmox 호스트에서 데이터 폴더를 확인하려면 `pct exec 101 -- ls -ld /var/lib/mms`의 `101`을 해당 컨테이너 번호로 바꿔 실행합니다.
+
+Windows EXE로 설치했다면 PowerShell에서 다음 명령으로 설치기가 등록한 폴더를 확인합니다. 프로그램 파일은 그 아래의 `app`에 있습니다.
+
+```powershell
+Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MMS-MailSecretary' -Name InstallLocation
+```
+
+데이터 폴더를 열려면 MMS를 한 번 시작한 뒤 파일 탐색기 주소창에 `%LOCALAPPDATA%\MMS\data`를 입력합니다. Windows에서 `MMS_DATA_DIR`을 설정했다면 그 경로를 엽니다.
+
 ## Proxmox LXC에 설치하고 자동으로 시작하기
 
 ### 1. 컨테이너 콘솔 열기
@@ -129,8 +189,6 @@ mms start
 ```
 
 CLI로 다른 포트를 쓰려면 `mms start --port 4320`을 실행하고 SSH 명령의 두 포트와 브라우저 주소를 모두 4320으로 맞춥니다. OAuth 콜백도 같은 포트를 사용합니다.
-
-기본 데이터 폴더는 `$XDG_DATA_HOME/mms`입니다. 해당 변수가 없으면 `~/.local/share/mms`를 사용합니다. 다른 경로를 쓰려면 `mms start --data-dir /경로/mms`를 실행합니다.
 
 ## npm으로 설치한 MMS를 systemd로 계속 실행하기
 

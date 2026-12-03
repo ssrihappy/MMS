@@ -24,7 +24,7 @@ mms start
 
 첫 실행 때 전용 데이터 폴더에 SQLite 저장소를 만듭니다. 초기 표시 이름은 **사용자**이며 메일, 계정, 초안, 일정, 할 일과 메모는 모두 0건입니다.
 
-[배포 파일](https://github.com/ssrihappy/MMS/releases) · [Windows 및 LXC 설치 안내](docs/INSTALL.md) · [화면으로 보는 사용법](docs/USAGE.md)
+[배포 파일](https://github.com/ssrihappy/MMS/releases) · [Windows 및 LXC 설치 안내](docs/INSTALL.md) · [설치 경로와 데이터 폴더 확인하기](docs/INSTALL.md#설치-경로-확인하기) · [화면으로 보는 사용법](docs/USAGE.md)
 
 ### Proxmox LXC에 바로 설치
 
