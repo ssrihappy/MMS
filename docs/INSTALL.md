@@ -1,6 +1,102 @@
 # MMS 설치하기
 
-Windows에서는 설치 파일을 실행합니다. Linux와 LXC에서는 일반 사용자 계정으로 CLI를 설치합니다. 두 방식 모두 같은 브라우저 화면을 사용합니다. [릴리스 다운로드](https://github.com/ssrihappy/MMS/releases)
+Proxmox LXC에서는 MMS를 컨테이너 시작 시 자동으로 실행되는 서비스로 설치할 수 있습니다. Node.js가 있는 일반 Linux에서는 사용자용 CLI를, Windows에서는 설치 파일을 사용합니다. [릴리스 다운로드](https://github.com/ssrihappy/MMS/releases)
+
+## Proxmox LXC에 설치하고 자동으로 시작하기
+
+### 1. 컨테이너 콘솔 열기
+
+Debian 12·13 또는 Ubuntu 22.04·24.04 기반의 x86-64 또는 ARM64 컨테이너를 준비합니다. 컨테이너 안에서 systemd가 실행되고 배포판의 패키지 저장소에 접근할 수 있어야 합니다. 설치 파일은 GitHub와 nodejs.org에서 HTTPS로 내려받습니다.
+
+Proxmox 웹 화면에서 **설치할 컨테이너 → 콘솔**을 열고 `root`로 로그인합니다. Proxmox 호스트의 셸을 사용한다면 먼저 `pct list`로 컨테이너 번호를 확인합니다. 예를 들어 101번 컨테이너가 꺼져 있으면 `pct start 101`로 시작한 뒤 `pct enter 101`을 실행합니다. 이후 설치 명령은 모두 **컨테이너 안에서** 실행합니다.
+
+### 2. MMS 서비스 설치
+
+```sh
+apt-get update && apt-get install -y ca-certificates curl xz-utils libstdc++6 &&
+curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/main/packaging/linux/install-lxc.sh -o /root/install-mms-lxc.sh &&
+sh /root/install-mms-lxc.sh
+```
+
+설치기는 공식 Node.js 24.23.0과 MMS 0.1.0 릴리스를 내려받아 각각의 SHA-256을 확인합니다. 프로그램은 `/opt/mms-lxc`에 설치하고, `mms-lxc` 전용 사용자로 서비스를 시작합니다. 처음 설치하면 `/var/lib/mms`에 빈 데이터베이스를 만듭니다. 설치가 끝나면 `MMS 0.1.0 is ready at http://127.0.0.1:4317`이 표시됩니다.
+
+```sh
+systemctl is-enabled mms-lxc
+systemctl is-active mms-lxc
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4317/api/state
+hostname -I
+```
+
+앞의 세 명령은 차례로 `enabled`, `active`, `200`을 출력합니다. 마지막 줄에서 PC가 연결할 수 있는 컨테이너 IP 주소를 확인합니다. Proxmox 호스트를 켤 때 컨테이너까지 자동 시작하려면 Proxmox의 **컨테이너 → 옵션 → 부팅 시 시작(Start at boot)**도 켭니다.
+
+### 3. PC 브라우저에서 접속
+
+MMS는 컨테이너 내부의 `127.0.0.1:4317`에서 수신합니다. SSH로 컨테이너에 로그인할 수 있다면 바로 아래의 PC 명령을 실행합니다. 새 컨테이너에 SSH 서버와 로그인 계정이 필요할 때만 다음을 **컨테이너 콘솔**에서 실행합니다. `mmsuser`는 예시 계정 이름입니다.
+
+```sh
+apt-get install -y openssh-server && systemctl enable --now ssh
+adduser mmsuser
+```
+
+**접속할 PC**에서 PowerShell 또는 터미널을 엽니다. `USER`를 컨테이너의 SSH 로그인 계정 이름으로, `LXC_IP`를 앞에서 확인한 IP 주소로 바꿉니다. SSH 키를 사용하는 컨테이너에서는 해당 로그인 계정에 공개 키를 등록해 둡니다.
+
+```sh
+ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:4317:127.0.0.1:4317 USER@LXC_IP
+```
+
+로그인 후 터미널을 열어 둔 채 PC 브라우저에서 `http://127.0.0.1:4317`을 엽니다. **오늘의 브리핑**이 보이면 설치가 끝났습니다. PC에서 터널을 닫아도 컨테이너의 서비스는 계속 실행됩니다. 다음에 접속할 때는 PC에서 SSH 명령만 다시 실행합니다.
+
+### 서비스 관리와 백업
+
+| 작업 | 컨테이너 콘솔에서 실행할 명령 |
+| --- | --- |
+| 서비스 상태 확인 | `systemctl status mms-lxc --no-pager` |
+| 최근 로그 50줄 확인 | `journalctl -u mms-lxc -n 50 --no-pager` |
+| 중지 또는 시작 | `systemctl stop mms-lxc` 또는 `systemctl start mms-lxc` |
+| 재시작 | `systemctl restart mms-lxc` |
+
+같은 버전의 설치 명령을 다시 실행해도 `/var/lib/mms`의 데이터는 유지됩니다. 백업하려면 서비스를 중지하고 이 폴더 전체를 비공개 백업 위치에 복사한 뒤 서비스를 다시 시작합니다. Linux에서는 메일 앱 비밀번호와 OAuth 토큰을 메모리에 보관하므로 재시작 후 사용하는 계정을 다시 인증합니다.
+
+Proxmox의 Debian 12 표준 템플릿(`debian-12-standard_12.12-1_amd64`)으로 만든 LXC에서 위 절차를 검증했습니다. 컨테이너를 껐다 켠 뒤 MMS가 자동으로 시작됐고 설치 후 작성한 메모를 다시 열 수 있었습니다.
+
+## 일반 Linux에 사용자용 CLI 설치
+
+Node.js 24.2 이상과 npm이 이미 설치된 Linux에서 사용합니다. systemd가 없는 컨테이너에서도 일반 사용자로 실행할 수 있습니다. 버전은 `node --version`과 `npm --version`으로 확인합니다. [Node.js 다운로드](https://nodejs.org/en/download)
+
+```sh
+npm install --global --prefix "$HOME/.local" --ignore-scripts --no-audit --no-fund https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz &&
+"$HOME/.local/bin/mms" start
+```
+
+오프라인으로 설치하려면 인터넷이 되는 PC에서 아래 첫 번째 명령으로 패키지를 받은 뒤 설치할 Linux에 복사합니다. 해당 파일이 있는 폴더에서 두 번째 명령부터 실행합니다. 패키지에는 화면과 실행에 필요한 의존성이 포함되어 있습니다.
+
+```sh
+curl -fLO https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz
+npm install --global --prefix "$HOME/.local" --offline --ignore-scripts --no-audit --no-fund ./mms-mail-secretary-0.1.0.tgz
+export PATH="$HOME/.local/bin:$PATH"
+mms --version
+mms start
+```
+
+`mms --version`은 `0.1.0`을 출력하고 `mms start`는 접속 주소를 출력합니다. 같은 PC에서는 해당 주소를 엽니다. 원격 Linux에 접속하려면 위의 **PC 브라우저에서 접속** 단계와 같이 SSH 터널을 엽니다. CLI로 다른 포트를 쓰려면 `mms start --port 4320`을 실행하고 SSH 명령의 두 포트와 브라우저 주소를 모두 4320으로 맞춥니다. OAuth 콜백도 같은 포트를 사용합니다.
+
+기본 데이터 폴더는 `$XDG_DATA_HOME/mms`입니다. 해당 변수가 없으면 `~/.local/share/mms`를 사용합니다. 다른 경로를 쓰려면 `mms start --data-dir /경로/mms`를 실행합니다. 서버와 SSH 터널은 각 터미널에서 `Ctrl+C`로 종료합니다. 새 터미널에서도 `mms`를 사용하려면 셸 설정 파일에 위의 `export PATH`를 추가합니다.
+
+### 사용자용 CLI를 systemd로 계속 실행
+
+사용자용 systemd가 실행되는 컨테이너에서는 먼저 터미널에서 실행한 MMS를 종료합니다. 아래 명령을 **CLI를 설치한 사용자**로 실행합니다.
+
+```sh
+mkdir -p "$HOME/.config/systemd/user"
+cp "$HOME/.local/lib/node_modules/mms-mail-secretary/packaging/linux/mms.service" "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now mms.service
+systemctl --user status mms.service
+```
+
+서비스는 `~/.local/bin`, `/usr/local/bin`, `/usr/bin` 또는 `/bin`에서 `node`를 찾습니다. 다른 경로에 설치했다면 `systemctl --user edit mms.service`로 서비스의 `PATH`를 설정합니다. 세션 종료 후에도 서비스를 유지하려면 컨테이너 관리자가 `loginctl enable-linger USER`를 실행합니다. 사용자용 systemd가 없는 환경에서는 `mms start`를 포그라운드로 실행할 수 있습니다.
+
+로그는 `journalctl --user -u mms.service`로 확인합니다. 설치를 해제하려면 서비스를 사용한 경우 먼저 `systemctl --user disable --now mms.service`로 종료하고 복사한 유닛을 제거합니다. 이어서 `npm uninstall --global --prefix "$HOME/.local" mms-mail-secretary`를 실행합니다.
 
 ## Windows PC에 설치
 
@@ -17,50 +113,14 @@ Node.js는 설치 파일에 포함되어 있습니다. 기본 설치 폴더는 `
 
 ![빈 저장소에서 시작한 오늘의 브리핑](images/briefing.png)
 
-## Linux 또는 LXC에 CLI 설치
-
-컨테이너에 로그인해 `node --version`과 `npm --version`을 실행합니다. Node.js 24.2 이상과 npm이 필요합니다. 설치 파일에 화면과 앱 의존성이 들어 있습니다. [Node.js 다운로드](https://nodejs.org/en/download)
-
-```sh
-curl -fLO https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz
-npm install --global --prefix "$HOME/.local" --offline --ignore-scripts --no-audit --no-fund ./mms-mail-secretary-0.1.0.tgz
-export PATH="$HOME/.local/bin:$PATH"
-mms --version
-mms start
-```
-
-`mms --version`이 `0.1.0`을 출력하고 `mms start`가 접속 주소를 출력합니다. 같은 PC에서는 해당 주소를 엽니다. 다른 PC에서 LXC에 접속할 때는 그 PC의 새 터미널에서 아래 명령을 실행합니다. `USER`와 `LXC_HOST`를 컨테이너의 SSH 계정과 주소로 바꿉니다.
-
-```sh
-ssh -N -L 127.0.0.1:4317:127.0.0.1:4317 USER@LXC_HOST
-```
-
-터널을 열어 둔 채 PC 브라우저에서 `http://127.0.0.1:4317`에 접속합니다. PC의 4317 포트를 이미 사용 중이라면 컨테이너에서도 `mms start --port 4320`을 실행하고 SSH 명령과 브라우저 주소의 포트를 모두 4320으로 맞춥니다. OAuth 콜백도 같은 포트를 사용합니다.
-
-기본 데이터 폴더는 `$XDG_DATA_HOME/mms`입니다. 해당 변수가 없으면 `~/.local/share/mms`를 사용합니다. 다른 경로를 쓰려면 `mms start --data-dir /경로/mms`를 실행합니다. 서버와 SSH 터널은 각 터미널에서 `Ctrl+C`로 종료합니다. 새 터미널에서도 `mms`를 사용하려면 셸 설정 파일에 위의 `export PATH`를 추가합니다.
-
-### systemd가 있는 컨테이너에서 계속 실행
-
-사용자용 systemd가 실행되는 컨테이너에서는 먼저 터미널에서 실행한 MMS를 종료합니다. 아래 명령을 **CLI를 설치한 사용자**로 실행합니다.
-
-```sh
-mkdir -p "$HOME/.config/systemd/user"
-cp "$HOME/.local/lib/node_modules/mms-mail-secretary/packaging/linux/mms.service" "$HOME/.config/systemd/user/"
-systemctl --user daemon-reload
-systemctl --user enable --now mms.service
-systemctl --user status mms.service
-```
-
-서비스는 `~/.local/bin`, `/usr/local/bin`, `/usr/bin` 또는 `/bin`에서 `node`를 찾습니다. 다른 경로에 설치했다면 `systemctl --user edit mms.service`로 서비스의 `PATH`를 설정합니다. 세션 종료 후에도 서비스를 유지하려면 컨테이너 관리자가 `loginctl enable-linger USER`를 실행합니다. 사용자용 systemd가 없는 환경에서는 `mms start`를 포그라운드로 실행할 수 있습니다.
-
-로그는 `journalctl --user -u mms.service`로 확인합니다. 설치를 해제하려면 서비스를 사용한 경우 먼저 `systemctl --user disable --now mms.service`로 종료하고 복사한 유닛을 제거합니다. 이어서 `npm uninstall --global --prefix "$HOME/.local" mms-mail-secretary`를 실행합니다.
-
 ## 저장 위치와 연결 확인
 
 | 확인할 내용 | 조치 |
 | --- | --- |
 | Windows 시작 메뉴를 눌러도 브라우저가 열리지 않음 | 기본 포트가 비어 있는지 확인합니다. 데이터 폴더의 `server.stderr.log`와 `server.stdout.log`에서 시작 결과를 확인합니다. |
 | 컨테이너에서 서버가 떴지만 PC에서 접속할 수 없음 | SSH 터널을 유지하고 브라우저 주소를 `127.0.0.1`로 설정합니다. 서버는 컨테이너의 루프백 주소에서 수신합니다. |
+| LXC 설치 중 `127.0.0.1:4317 EADDRINUSE`가 표시됨 | 컨테이너에서 `ss -ltnp 'sport = :4317'`으로 기존 프로세스를 확인합니다. 기존 MMS를 CLI로 실행 중이면 그 터미널에서 종료한 뒤 설치 명령을 다시 실행합니다. |
+| PC의 SSH 명령에서 `Address already in use`가 표시됨 | PC에서 4317 포트를 사용 중인 기존 터널 또는 앱을 확인합니다. 이미 같은 컨테이너로 터널을 열었다면 기존 터널로 접속합니다. |
 | Linux 재시작 후 메일 수신이 멈춤 | **설정 및 연결 → 메일 계정 → 재인증**에서 앱 비밀번호를 다시 입력합니다. Linux 서버는 앱 비밀번호와 OAuth 토큰을 메모리에 보관합니다. |
 | Mailplug 웹메일 로그인 창이 필요함 | Mailplug의 브라우저 연동에는 서버 쪽 Google Chrome과 로그인할 그래픽 세션이 필요합니다. 화면 없는 LXC에서는 POP3 수신과 IMAP·SMTP 기반 기능을 사용합니다. |
 | 저장 데이터를 백업하고 싶음 | 서버를 종료하고 데이터 폴더 전체를 비공개 위치에 복사합니다. Windows 계정 암호화 키는 해당 Windows 사용자에 묶입니다. |

@@ -2,21 +2,51 @@
 
 MMS는 메일에서 회신할 내용과 할 일을 찾아 브리핑으로 보여 주는 개인용 앱입니다. 메일 계정 없이도 할 일, 캘린더, Markdown 메모를 쓸 수 있습니다. Windows PC 또는 Linux 컨테이너에서 서버를 실행하고 브라우저로 접속합니다.
 
-![메일 계정 연결 전의 오늘의 브리핑](docs/images/briefing.png)
-
 ## 설치
 
 | 환경 | 시작 방법 |
 | --- | --- |
 | Windows x64 | 릴리스의 `MMS-Setup-0.1.0-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
-| Linux 또는 LXC | Node.js 24.2 이상과 npm을 준비한 뒤 릴리스의 `mms-mail-secretary-0.1.0.tgz`를 설치하고 `mms start`를 실행합니다. |
+| Debian·Ubuntu LXC | 아래 명령을 컨테이너 안에서 실행하면 MMS가 서비스로 설치되고 컨테이너를 시작할 때마다 실행됩니다. |
+| 일반 Linux | Node.js 24.2 이상과 npm이 있으면 아래의 사용자용 CLI 설치 명령을 실행합니다. |
 | 소스에서 실행 | Node.js 24.2 이상에서 `npm ci`, `npm run build`, `npm start`를 차례로 실행합니다. |
 
 브라우저 주소는 `http://127.0.0.1:4317`입니다. LXC는 SSH 터널로 연결합니다. 첫 실행 때 전용 데이터 폴더에 SQLite 저장소를 만듭니다. 초기 표시 이름은 **사용자**이며 메일, 계정, 초안, 일정, 할 일과 메모는 모두 0건입니다.
 
 [배포 파일](https://github.com/ssrihappy/MMS/releases) · [Windows 및 LXC 설치 안내](docs/INSTALL.md) · [화면으로 보는 사용법](docs/USAGE.md)
 
+### Proxmox LXC에 바로 설치
+
+Debian 12·13 또는 Ubuntu 22.04·24.04 기반의 systemd 컨테이너(x86-64, ARM64)에서 사용할 수 있습니다. Proxmox 웹 화면에서 **설치할 컨테이너 → 콘솔**을 열고 `root`로 다음 명령을 실행합니다.
+
+```sh
+apt-get update && apt-get install -y ca-certificates curl xz-utils libstdc++6 &&
+curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/main/packaging/linux/install-lxc.sh -o /root/install-mms-lxc.sh &&
+sh /root/install-mms-lxc.sh
+```
+
+설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.1.0 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
+
+**접속할 PC**의 PowerShell 또는 터미널에서 `USER`와 `LXC_IP`를 컨테이너의 SSH 로그인 계정과 IP 주소로 바꿔 실행합니다.
+
+```sh
+ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:4317:127.0.0.1:4317 USER@LXC_IP
+```
+
+터널을 열어 둔 상태에서 PC 브라우저로 `http://127.0.0.1:4317`을 엽니다. SSH 계정 만들기, 서비스 상태 확인, 백업 방법은 [LXC 설치 안내](docs/INSTALL.md#proxmox-lxc에-설치하고-자동으로-시작하기)에서 확인할 수 있습니다.
+
+### 일반 Linux에 사용자용 CLI 설치
+
+Node.js 24.2 이상과 npm이 있는 Linux에서 일반 사용자로 실행합니다.
+
+```sh
+npm install --global --prefix "$HOME/.local" --ignore-scripts --no-audit --no-fund https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz &&
+"$HOME/.local/bin/mms" start
+```
+
 ## 주요 기능
+
+![메일 계정 연결 전의 오늘의 브리핑](docs/images/briefing.png)
 
 - Mailplug, Gmail, 네이버 메일의 수신 계정과 발신 계정을 선택합니다.
 - 오늘의 브리핑에서 회신할 메일을 보고 할 일, 일정, 초안으로 이어서 작업합니다.
