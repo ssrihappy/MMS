@@ -13,14 +13,14 @@ for cmd in curl xz sha256sum tar flock useradd systemctl; do
     command -v "$cmd" >/dev/null || die "Required command missing: $cmd"
 done
 
-version=0.1.0
+version=0.1.1
 node_version=24.23.0
 case "$(uname -m)" in
     x86_64) arch=x64; node_sha=2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369 ;;
     aarch64|arm64) arch=arm64; node_sha=2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b ;;
     *) die "The system installer supports x86_64 and arm64. Use the npm package with a compatible Node.js on other architectures." ;;
 esac
-package_sha=a095c2a169dd14726723edad3e6e9639400d27af4698d6650cde1b0bdddb3d96
+package_sha=a766b15f95e01380921ca8444f3d25f26dba90daf5154dc90dcba614753b58e0
 base=/opt/mms-lxc
 release="$base/mms-$version-node-$node_version-$arch"
 service=mms-lxc.service
@@ -61,6 +61,17 @@ if ! getent passwd "$account" >/dev/null; then
     useradd --system --user-group --no-create-home --home-dir /var/lib/mms --shell /usr/sbin/nologin "$account"
 fi
 
+install -d -m 0755 "$base/bin"
+cat >"$tmp/mms" <<EOF
+#!/bin/sh
+export MMS_DATA_DIR="\${MMS_DATA_DIR:-/var/lib/mms}"
+exec "$release/node/bin/node" "$release/app/bin/mms.mjs" "\$@"
+EOF
+chmod 0755 "$tmp/mms"
+if ! cmp -s "$tmp/mms" "$base/bin/mms"; then
+    mv -fT "$tmp/mms" "$base/bin/mms"
+fi
+
 cat >"$tmp/unit" <<EOF
 $marker
 [Unit]
@@ -73,6 +84,7 @@ User=$account
 StateDirectory=mms
 StateDirectoryMode=0700
 Environment=HOME=/var/lib/mms
+Environment=MMS_CLI_PATH=$base/bin/mms
 Environment=PATH=$release/node/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=$release/node/bin/node $release/app/bin/mms.mjs start --data-dir /var/lib/mms
 Restart=on-failure

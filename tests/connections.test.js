@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { generateKeyPair, SignJWT, jwtVerify } from 'jose';
+import { createHash } from 'node:crypto';
 import { createStore, seed } from '../server/store.js';
 import { createVault } from '../server/vault.js';
 import { createOAuth, requiredScope } from '../server/oauth.js';
@@ -37,7 +38,7 @@ test('settings migrate once, preserve edits and reject external local-server add
 test('OAuth verifies signed ID token, state, nonce, scope and rotates tokens once for concurrent refresh', async () => {
   const store = storeFixture(), vault = memoryVault();
   const { privateKey, publicKey } = await generateKeyPair('RS256');
-  let nonce, refreshes = 0;
+  let nonce, challenge, refreshes = 0;
   const oauth = createOAuth({ store, vault, port: 3137,
     verify: (token, options) => jwtVerify(token, publicKey, options),
     fetcher: async (url, options) => {
@@ -46,17 +47,27 @@ test('OAuth verifies signed ID token, state, nonce, scope and rotates tokens onc
       assert.equal(form.get('resource'), 'https://api.openai.com/v1');
       if (form.get('grant_type') === 'refresh_token') { refreshes++; return Response.json({ access_token: 'renewed', refresh_token: 'rotated', token_type: 'Bearer', expires_in: 3600 }); }
       assert.equal(form.get('redirect_uri'), 'http://127.0.0.1:3137/auth/callback');
-      assert.ok(form.get('code_verifier'));
+      assert.equal(createHash('sha256').update(form.get('code_verifier')).digest('base64url'), challenge);
       const idToken = await new SignJWT({ nonce, email: 'test@example.com' }).setProtectedHeader({ alg: 'RS256' }).setSubject('person').setAudience('issued-client').setIssuer('https://auth.openai.com').setExpirationTime('5m').sign(privateKey);
       return Response.json({ access_token: 'access', refresh_token: 'refresh', id_token: idToken, token_type: 'Bearer', expires_in: 3600, scope: requiredScope });
     },
   });
   try {
-    const start = new URL(oauth.begin().url); nonce = start.searchParams.get('nonce');
+    const start = new URL(oauth.begin().url); nonce = start.searchParams.get('nonce'); challenge = start.searchParams.get('code_challenge');
     assert.equal(start.searchParams.get('client_id'), 'dynamic_agent_client');
     assert.equal(start.searchParams.get('code_challenge_method'), 'S256');
     await assert.rejects(() => oauth.callback({ state: 'wrong', code: 'code', client_id: 'issued-client' }), /state/);
-    await oauth.callback({ state: start.searchParams.get('state'), code: 'code', client_id: 'issued-client' });
+    const redirect = new URL(start.searchParams.get('redirect_uri'));
+    redirect.search = new URLSearchParams({ state:start.searchParams.get('state'), code:'code', client_id:'issued-client' });
+    for (const incorrect of [null, 'code', redirect.href.replace('127.0.0.1','localhost'), redirect.href.replace(':3137',':9999'),
+      redirect.href.replace('/auth/callback','/callback'), redirect.href.replace('127.0.0.1','user@127.0.0.1'),
+      redirect.href+'#fragment', redirect.href+'&state=other', redirect.href+'&code=second']) {
+      await assert.rejects(()=>oauth.completeRedirect(incorrect));
+      assert.ok(oauth.status().pendingUntil);
+    }
+    await oauth.completeRedirect(redirect.href);
+    assert.equal(oauth.status().pendingUntil,null);
+    await assert.rejects(()=>oauth.completeRedirect(redirect.href),/state/);
     assert.equal(oauth.status().connected, true); assert.equal(oauth.status().email, 'test@example.com');
     assert.equal(await oauth.accessToken(), 'access');
     await vault.set('openai', { ...vault.get('openai'), expiresAt: 0 });
@@ -67,6 +78,27 @@ test('OAuth verifies signed ID token, state, nonce, scope and rotates tokens onc
     assert.equal((await oauth.disconnect()).revoked, true); assert.equal(oauth.status().connected, false);
     await assert.rejects(() => oauth.callback({ state: again.searchParams.get('state'), code: 'code' }));
   } finally { store.db.close(); }
+});
+
+test('manual and automatic callbacks share expiry, cancellation, and one-time state', async t => {
+  const store=storeFixture(), vault=memoryVault();
+  const oauth=createOAuth({store,vault,port:4317,fetcher:()=>assert.fail('No exchange expected')});
+  t.after(()=>store.db.close());
+  const start=()=>{
+    const {url,expiresAt}=oauth.begin();
+    const auth=new URL(url), callback=new URL(auth.searchParams.get('redirect_uri'));
+    callback.search=new URLSearchParams({state:auth.searchParams.get('state'),error:'access_denied'});
+    return {callback,expiresAt};
+  };
+  const old=start(), current=start();
+  await assert.rejects(()=>oauth.completeRedirect(old.callback.href),/state/);
+  await assert.rejects(()=>oauth.completeRedirect(current.callback.href),/취소/);
+  await assert.rejects(()=>oauth.callback(Object.fromEntries(current.callback.searchParams)),/state/);
+  const expired=start();
+  t.mock.method(Date,'now',()=>Date.parse(expired.expiresAt)+1);
+  await assert.rejects(()=>oauth.completeRedirect(expired.callback.href),/만료/);
+  assert.equal(oauth.status().pendingUntil,null);
+  assert.equal(vault.get('openai'),undefined);
 });
 
 test('OAuth refuses nonce mismatch and identity-only authorization', async () => {
@@ -82,6 +114,26 @@ test('OAuth refuses nonce mismatch and identity-only authorization', async () =>
       assert.equal(oauth.status().connected, false); assert.equal(vault.get('openai'), undefined);
     } finally { store.db.close(); }
   }
+});
+
+test('a fresh login supersedes an exchange already in flight', async () => {
+  const store=storeFixture(), vault=memoryVault();
+  let release, nonce;
+  const token=new Promise(resolve=>{release=resolve;});
+  const oauth=createOAuth({store,vault,port:4317,fetcher:()=>token,verify:async()=>({payload:{sub:'fixture',nonce}})});
+  try {
+    const first=new URL(oauth.begin().url);
+    nonce=first.searchParams.get('nonce');
+    const query={state:first.searchParams.get('state'),code:'test',client_id:'issued'};
+    const inFlight=oauth.callback(query);
+    await assert.rejects(()=>oauth.callback(query),/state/);
+    const current=oauth.begin();
+    release(Response.json({access_token:'unused',id_token:'fixture',token_type:'Bearer',scope:requiredScope,expires_in:3600}));
+    await assert.rejects(()=>inFlight,/취소/);
+    assert.equal(oauth.status().pendingUntil,current.expiresAt);
+    assert.equal(oauth.status().error,null);
+    assert.equal(vault.get('openai'),undefined);
+  } finally { store.db.close(); }
 });
 
 test('Strata uses real local HTTP models and chat endpoints with server-bound authorization', async () => {

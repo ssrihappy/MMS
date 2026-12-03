@@ -22,13 +22,14 @@ export function createOAuth({ store, vault, port, fetcher = fetch, verify = (tok
   return {
     status() {
       const c = credential();
-      return { connected: !!c?.scopes.includes(requiredScope), status: c ? 'connected' : pending && pending.expires > Date.now() ? 'pending' : 'disconnected', email: c?.email || null, expiresAt: c?.expiresAt || null, error: lastError, persistent: vault.persistent };
+      const pendingUntil = pending && !pending.used && pending.expires > Date.now() ? new Date(pending.expires).toISOString() : null;
+      return { connected: !!c?.scopes.includes(requiredScope), status: c ? 'connected' : pendingUntil ? 'pending' : 'disconnected', pendingUntil, email: c?.email || null, expiresAt: c?.expiresAt || null, error: lastError, persistent: vault.persistent };
     },
     begin() {
       if (!store.get('meta','oauth-host')) store.put('meta',{id:'oauth-host',value:'urn:uuid:'+randomUUID()});
       const registration = store.get('meta', 'oauth-registration');
       const clientId = registration?.clientId || 'dynamic_agent_client';
-      pending = { state: random(), nonce: random(), verifier: random(), clientId, expires: Date.now() + 600000, generation };
+      pending = { state: random(), nonce: random(), verifier: random(), clientId, expires: Date.now() + 600000, used: false };
       const url = new URL(issuer + '/api/accounts/authorize');
       const values = { client_id: clientId, ext_agent_host_id: store.get('meta', 'oauth-host').value, response_type: 'code', redirect_uri: redirectUri, scope: scopes, resource, state: pending.state, nonce: pending.nonce, code_challenge_method: 'S256', code_challenge: createHash('sha256').update(pending.verifier).digest('base64url') };
       if (clientId === 'dynamic_agent_client') values.agent_name_hint = 'MMS My Mail Secretary';
@@ -37,9 +38,25 @@ export function createOAuth({ store, vault, port, fetcher = fetch, verify = (tok
       lastError = null;
       return { url: url.href, expiresAt: new Date(pending.expires).toISOString() };
     },
+    async completeRedirect(value) {
+      if (typeof value !== 'string' || value.length > 16384) throw Error('브라우저 주소창의 전체 콜백 URL을 입력해 주세요.');
+      const raw = value.trim();
+      let url;
+      try { url = new URL(raw); } catch { throw Error('브라우저 주소창의 전체 콜백 URL을 입력해 주세요.'); }
+      if (!raw.startsWith(redirectUri + '?') || raw.includes('#') || url.origin + url.pathname !== redirectUri) {
+        throw Error('이 MMS에서 시작한 ChatGPT 로그인의 콜백 주소를 확인해 주세요.');
+      }
+      const query = {};
+      for (const key of ['state', 'code', 'client_id', 'error']) {
+        const values = url.searchParams.getAll(key);
+        if (values.length > 1) throw Error('중복된 인증 매개변수가 있습니다. 전체 콜백 URL을 다시 복사해 주세요.');
+        if (values.length) query[key] = values[0];
+      }
+      await this.callback(query);
+    },
     async callback(query) {
-      if (!pending || typeof query.state !== 'string' || query.state !== pending.state || Date.now() > pending.expires) throw Error('로그인 요청이 만료되었거나 state가 일치하지 않습니다. 다시 시작해 주세요.');
-      const attempt = pending; pending = null;
+      if (!pending || pending.used || typeof query.state !== 'string' || query.state !== pending.state || Date.now() >= pending.expires) throw Error('로그인 요청이 만료되었거나 state가 일치하지 않습니다. 다시 시작해 주세요.');
+      const attempt = pending; attempt.used = true;
       try {
         if (query.error) throw Error('ChatGPT 로그인이 취소되었거나 사용 권한이 승인되지 않았습니다.');
         const clientId = attempt.clientId === 'dynamic_agent_client' ? query.client_id : attempt.clientId;
@@ -52,12 +69,16 @@ export function createOAuth({ store, vault, port, fetcher = fetch, verify = (tok
         if (registered && registered.subject !== payload.sub) throw Error('기존 계정과 다른 계정입니다. 연결 해제 후 다시 로그인해 주세요.');
         const granted = String(token.scope || '').split(/\s+/);
         if (!granted.includes(requiredScope)) throw Error('ChatGPT 플랜 사용 권한이 승인되지 않았습니다.');
-        if (generation !== attempt.generation) throw Error('취소된 로그인 요청입니다.');
+        if (pending !== attempt) throw Error('취소된 로그인 요청입니다.');
         await vault.set('openai', { accessToken: token.access_token, refreshToken: token.refresh_token, idToken: token.id_token, clientId, subject: payload.sub, email: payload.email, scopes: granted, expiresAt: Date.now() + token.expires_in * 1000 });
-        if (generation !== attempt.generation) { await vault.set('openai', null); throw Error('취소된 로그인 요청입니다.'); }
+        if (pending !== attempt) {
+          if (credential()?.accessToken === token.access_token) await vault.set('openai', null);
+          throw Error('취소된 로그인 요청입니다.');
+        }
         store.put('meta', { id: 'oauth-registration', clientId, subject: payload.sub });
         lastError = null;
-      } catch (e) { lastError = e.message; throw e; }
+      } catch (e) { if (pending === attempt) lastError = e.message; throw e; }
+      finally { if (pending === attempt) pending = null; }
     },
     async accessToken() {
       const c = credential();

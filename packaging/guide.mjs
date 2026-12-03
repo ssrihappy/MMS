@@ -6,6 +6,11 @@ import MarkdownIt from 'markdown-it';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const docs = join(root,'docs');
 const md = new MarkdownIt();
+md.renderer.rules.heading_open = (tokens,index,options,env,renderer) => {
+  const title = tokens[index+1].content.toLowerCase().replace(/[^\p{L}\p{N} -]/gu,'').replace(/ +/g,'-');
+  tokens[index].attrSet('id',title);
+  return renderer.renderToken(tokens,index,options);
+};
 md.renderer.rules.image = (tokens,index) => {
   const token = tokens[index];
   const source = token.attrGet('src');
@@ -15,6 +20,7 @@ md.renderer.rules.image = (tokens,index) => {
 };
 const pages = ['INSTALL','USAGE'].map(id => {
   const body = md.render(readFileSync(join(docs,id+'.md'),'utf8'))
+    .replace(/href="(?:INSTALL|USAGE)\.md#/g,'href="#')
     .replaceAll('href="INSTALL.md"','href="#install"').replaceAll('href="USAGE.md"','href="#usage"');
   return '<article id="'+id.toLowerCase()+'">'+body+'</article>';
 });

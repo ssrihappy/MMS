@@ -7,6 +7,28 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { createNativeAI } from '../server/native-ai.js';
+import { runTerminalLogin } from '../server/native-login.js';
+
+test('each remote login names the service account and starts only its own interactive CLI', async () => {
+  const directory=mkdtempSync(join(tmpdir(),"mms user's data-"));
+  const ai=createNativeAI(directory);
+  for (const [provider,command] of [['claude','claude'],['gemini','agy']]) {
+    const guide=await ai.login(provider,'terminal');
+    assert.equal(guide.mode,'terminal');
+    assert.ok(guide.account);
+    assert.match(guide.command,/native-login\.js/);
+    assert.ok(guide.command.includes(command));
+    assert.ok(guide.command.includes(process.platform==='win32'?"mms user''s data-":"mms user'\\''s data-"));
+    assert.equal(ai.status[provider].connected,false);
+    if (process.platform==='linux' && process.getuid()!==0) {
+      assert.match(guide.adminCommand,/^runuser -u /);
+      assert.ok(guide.adminCommand.includes('SSH_CONNECTION="$SSH_CONNECTION"'));
+    }
+  }
+  await assert.rejects(()=>ai.login('unknown','terminal'),/지원하지/);
+  await assert.rejects(()=>ai.login('claude','invalid'),/방식/);
+  assert.throws(()=>runTerminalLogin('other',directory),/claude 또는 agy/);
+});
 
 test('Gemini discovers signed-in models and extracts the final reply from the Antigravity CLI stream', async t=>{
   const directory=mkdtempSync(join(tmpdir(),'mms-native-ai-'));

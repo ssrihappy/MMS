@@ -44,7 +44,23 @@ const webmail=createBrowserMail(dataDirectory);
 const ai=createAI({oauth,vault,native});
 
 let localHealth={connected:false,error:null,checkedAt:null};
-app.use((req,res,next)=>{if(!['127.0.0.1','localhost'].includes(req.hostname))return res.status(403).json({error:'로컬 접속만 허용됩니다.'});if(req.headers.origin&&!['http://127.0.0.1:'+port,'http://localhost:'+port].includes(req.headers.origin))return res.status(403).json({error:'다른 출처의 요청은 허용되지 않습니다.'});res.setHeader('X-Content-Type-Options','nosniff');next();});
+// SSH local forwarding preserves the browser's Host, including the PC-side port.
+// An authenticated HTTPS reverse proxy can preserve its Host when explicitly configured.
+const publicOrigin=process.env.MMS_PUBLIC_ORIGIN;
+if (publicOrigin) {
+  const url=new URL(publicOrigin);
+  if (url.protocol!=='https:' || url.origin!==publicOrigin) throw Error('MMS_PUBLIC_ORIGIN에는 경로 없는 HTTPS 출처를 지정하세요.');
+}
+app.use((req,res,next)=>{
+  const host=req.get('host') || '';
+  const loopback=/^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/i.test(host);
+  const proxy=!!publicOrigin && 'https://'+host===publicOrigin;
+  if (!loopback && !proxy) return res.status(403).json({error:'허용되지 않은 접속 주소입니다.'});
+  const origin=proxy?publicOrigin:'http://'+host;
+  if (req.headers.origin && req.headers.origin!==origin) return res.status(403).json({error:'다른 출처의 요청은 허용되지 않습니다.'});
+  res.setHeader('X-Content-Type-Options','nosniff');
+  next();
+});
 app.use(express.json({limit:'1mb'}));
 const events=new Set(); const emit=()=>events.forEach(r=>r.write('data: refresh\n\n'));
 const readGreeting=createBriefingGreeting({ai,store,emit});
@@ -220,12 +236,20 @@ async function disconnectMail(email) {
 }
 app.delete('/api/mail/accounts/:email',async(req,res)=>{await disconnectMail(req.params.email);res.json({ok:true});});
 app.use('/api/drafts',(req,res,next)=>{if(accounts.list.length) req.mailbox=requireSender();next();});
-app.post('/api/connections/openai/oauth/start',(req,res)=>{res.json(oauth.begin());emit();});
-app.post('/api/connections/:provider/native-login',async(req,res)=>res.json(await native.login(req.params.provider)));
+app.post('/api/connections/openai/oauth/start',(req,res)=>{res.set('Cache-Control','no-store').json(oauth.begin());emit();});
+app.post('/api/connections/openai/oauth/complete',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  try { await oauth.completeRedirect(req.body?.callbackUrl); res.json({ok:true}); }
+  finally { emit(); }
+});
+app.post('/api/connections/:provider/native-login',async(req,res)=>{
+  res.set('Cache-Control','no-store').json(await native.login(req.params.provider,req.body?.mode));
+  emit();
+});
 app.get('/auth/callback',async(req,res)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'"});
   try { await oauth.callback(req.query);emit();res.type('html').send('<!doctype html><html lang="ko"><meta charset="utf-8"><title>MMS 로그인 완료</title><body><h1>ChatGPT 연결 완료</h1><p>MMS 설정으로 돌아가 사용할 모델을 선택해 주세요.</p><a href="/">MMS로 돌아가기</a></body></html>'); }
-  catch { emit();res.status(400).type('html').send('<!doctype html><html lang="ko"><meta charset="utf-8"><title>MMS 로그인 확인</title><body><h1>ChatGPT 로그인을 완료하지 못했습니다.</h1><p>MMS 설정에서 오류를 확인하고 로그인을 다시 시작해 주세요.</p><a href="/">MMS로 돌아가기</a></body></html>'); }
+  catch { emit();res.status(400).type('html').send('<!doctype html><html lang="ko"><meta charset="utf-8"><title>MMS 로그인 확인</title><body><h1>ChatGPT 로그인을 확인하세요.</h1><p>다른 서버의 MMS에서 시작했다면 현재 주소창의 전체 URL을 복사해 그 서버의 설정에서 서버 로그인 완료를 선택하세요. 같은 MMS에서 시작했다면 설정에서 오류를 확인하세요.</p><a href="/">MMS로 돌아가기</a></body></html>'); }
 });
 app.get('/api/ai/models',async(req,res)=>{
   const provider=req.query.provider||settings().provider;

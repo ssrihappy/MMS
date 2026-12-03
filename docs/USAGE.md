@@ -46,6 +46,35 @@
 
 ![계정 연결 전의 업무별 AI 모델 선택 표](images/ai-settings.png)
 
+## 서버에서 AI 계정 연결
+
+PC 브라우저로 서버의 MMS를 열고 **설정 및 연결 → AI 모델 설정**으로 이동합니다. SSH 터널을 쓰면 PC에서 여는 주소와 서버의 콜백 포트가 달라도 됩니다. [LXC 접속과 공식 CLI 설치](INSTALL.md#lxc에-ai-로그인-도구-설치)
+
+### ChatGPT
+
+1. **OpenAI → 연결 설정 → ChatGPT 로그인**을 누릅니다. 새 탭이 열리지 않으면 **ChatGPT 승인 페이지 열기**를 선택합니다.
+2. PC 브라우저에서 로그인하고 사용 권한을 승인합니다. **ChatGPT 연결 완료** 화면이 뜨면 MMS 설정으로 돌아갑니다.
+3. 승인 후 연결 오류가 뜨거나 다른 PC용 MMS가 열리면, 그 탭의 주소창에서 `http://127.0.0.1:포트/auth/callback?…` 전체를 복사합니다. 로그인을 시작한 서버 MMS의 **승인 후 콜백 URL**에 붙여넣고 **서버에서 로그인 완료**를 누릅니다. 이 주소는 일회용 인증 코드를 포함하므로 MMS의 해당 입력란에서만 사용하세요.
+4. OpenAI 행이 **연결됨**으로 바뀌면 **모델 불러오기**를 선택합니다. 요청이 만료되면 **ChatGPT 로그인**부터 다시 시작합니다.
+
+![빈 데이터베이스에서 ChatGPT 승인을 시작한 뒤 나타나는 서버 콜백 입력란](images/remote-login.png)
+
+OpenAI는 PC의 `127.0.0.1`로 승인 결과를 돌려줍니다. MMS는 직접 돌아온 콜백과 붙여넣은 주소에 같은 검증을 적용합니다. 로그인 요청은 10분간 유효합니다. Linux에서 MMS를 재시작하면 ChatGPT에 다시 로그인해야 합니다. [OpenAI 콜백 규격](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+
+### Claude와 Gemini(Antigravity)
+
+1. 서버의 MMS에서 **Claude** 또는 **Gemini → 연결 설정 → 로그인**을 누릅니다. Windows 서버에서는 **서버 터미널로 로그인**을 선택합니다.
+2. PC에서 서버로 대화형 SSH 연결을 열고 화면에 나온 **실행 계정용 명령**을 실행합니다. root로 접속했다면 **root로 SSH 접속한 경우**를 펼쳐 그 명령을 사용합니다. 그래야 MMS가 같은 계정의 인증 정보를 사용할 수 있습니다.
+3. **Claude**는 처음 나타나는 로그인 화면에서 Claude 계정을 선택합니다. 기존 세션에서는 `/login`으로 시작합니다. 링크가 자동으로 열리지 않으면 `c`로 복사해 PC 브라우저에서 여세요. 브라우저에 코드가 표시되면 터미널의 코드 입력란에 붙여넣습니다. [Claude 로그인 안내](https://code.claude.com/docs/en/authentication)
+4. **Gemini**는 agy에서 Google OAuth를 선택합니다. SSH 터미널에 표시된 주소를 PC 브라우저에서 열고, 승인 후 표시되는 코드를 같은 터미널에 붙여넣습니다. [Antigravity SSH 인증 안내](https://antigravity.google/docs/install?tab=cli)
+5. 승인이 끝나면 MMS에서 **로그인 확인**을 누릅니다. 사용할 수 있는 모델이 표시되면 해당 업무에 지정합니다.
+
+Claude가 인증 코드 대신 `localhost` 콜백으로 이동했는데 PC에서 열리지 않으면 로그인 터미널을 열어 둡니다. **PC의 두 번째 터미널**에서 아래 명령의 두 `PORT`를 콜백 주소에 표시된 **같은 포트 번호**로 바꿔 실행하고, 브라우저의 콜백 탭을 새로 고칩니다. Claude가 완료를 표시하면 두 번째 터널은 닫아도 됩니다.
+
+```sh
+ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:PORT:127.0.0.1:PORT USER@LXC_IP
+```
+
 ## 표시 이름과 저장 데이터 관리
 
 왼쪽 아래의 **계정 이름 변경**에서 표시 이름을 설정합니다. **설정 및 연결**에서 서명에 넣을 고정 문구를 바꿀 수 있습니다.

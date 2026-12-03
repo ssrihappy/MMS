@@ -1,22 +1,13 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
-import { join, resolve, delimiter, isAbsolute } from 'node:path';
-import { homedir } from 'node:os';
-
-const binaries = { claude:'claude', gemini:'agy' };
-export const isNativeAI = provider => Object.hasOwn(binaries, provider);
-function executable(provider) {
-  if (!isNativeAI(provider)) throw Error('지원하지 않는 로그인입니다.');
-  const name = binaries[provider] + (process.platform === 'win32' ? '.exe' : '');
-  const directories = [...(process.env.PATH || '').split(delimiter), join(homedir(),'.local','bin')];
-  if (process.env.LOCALAPPDATA) directories.push(join(process.env.LOCALAPPDATA,'agy','bin'));
-  return directories.filter(d=>isAbsolute(d)).map(d=>join(d,name)).find(existsSync);
-}
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { nativeExecutable as executable, terminalGuide } from './native-login.js';
+export { isNativeAI } from './native-login.js';
 
 export function createNativeAI(directory) {
   const cwd = resolve(directory,'ai-work');
   mkdirSync(cwd,{recursive:true});
-  const status = Object.fromEntries(Object.keys(binaries).map(p=>[p,{installed:!!executable(p),connected:false}]));
+  const status = Object.fromEntries(['claude','gemini'].map(p=>[p,{installed:!!executable(p),connected:false,desktopLogin:process.platform==='win32'}]));
   function run(file,args,{input='',timeout=15000,env}={}) {
     return new Promise((resolve,reject)=>{
       const child=execFile(file,args,{cwd,timeout,env,windowsHide:true,maxBuffer:2*1024*1024,encoding:'utf8'},(error,stdout)=>{
@@ -50,15 +41,17 @@ export function createNativeAI(directory) {
       throw error;
     }
   }
-  async function login(provider) {
+  async function login(provider, mode='auto') {
     const file=executable(provider);
+    if (!['auto','terminal'].includes(mode)) throw Error('로그인 방식을 확인해 주세요.');
+    status[provider].installed=!!file;
+    if (process.platform!=='win32' || mode==='terminal') return terminalGuide(provider,directory);
     if(!file)throw Error('설치 안내에서 공식 CLI를 설치한 뒤 다시 시도해 주세요.');
-    if(process.platform!=='win32')throw Error(provider==='claude'?'터미널에서 claude auth login을 실행해 주세요.':'터미널에서 agy를 실행해 로그인해 주세요.');
     const args=provider==='claude'?" -ArgumentList 'auth','login','--claudeai'":'';
     await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',
       "$ErrorActionPreference='Stop'; Start-Process -WindowStyle Normal -FilePath $env:MMS_SIGNIN_PROGRAM -WorkingDirectory $env:MMS_SIGNIN_DIRECTORY"+args],
       {env:{...process.env,MMS_SIGNIN_PROGRAM:file,MMS_SIGNIN_DIRECTORY:cwd}});
-    return {ok:true};
+    return {ok:true,mode:'desktop'};
   }
   async function text(provider,model,instruction,data,effort='auto') {
     const file=executable(provider);

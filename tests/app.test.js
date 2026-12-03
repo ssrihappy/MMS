@@ -4,7 +4,7 @@ import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawn} from 'node:child_process';
-import {createServer} from 'node:http';
+import {createServer,request as httpRequest} from 'node:http';
 import {chromium} from 'playwright';
 import {createStore,mailboxStore,seed,markdown} from '../server/store.js';
 
@@ -16,7 +16,7 @@ test('SQLite retains changes and seed is idempotent',()=>{
 });
 test('HTTP workflow persists todos, note versions and drafts; rejects unsafe requests',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'mms-api-'));const port=3137;
- const child=spawn(process.execPath,['server/index.js','--production'],{env:{...process.env,PORT:String(port),MMS_DATA_DIR:dir,MMS_EPHEMERAL_AUTH:'1'},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['server/index.js','--production'],{env:{...process.env,PORT:String(port),MMS_DATA_DIR:dir,MMS_EPHEMERAL_AUTH:'1',MMS_PUBLIC_ORIGIN:'https://mms.example.test'},stdio:['ignore','pipe','pipe']});
  let localServer;
  try{
  await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('Server startup timeout')),15000);child.stdout.on('data',d=>{if(d.toString().includes('MMS ready')){clearTimeout(t);resolve();}});child.on('error',reject);child.on('exit',c=>{if(c)reject(Error('Server exited '+c));});});
@@ -30,6 +30,23 @@ test('HTTP workflow persists todos, note versions and drafts; rejects unsafe req
  for (const provider of ['openai','claude','gemini','strata']) assert.equal(initial.settings[provider+'Model'],'');
  assert.equal(initial.settings.mailMode,'pop3');assert.equal(initial.settings.strataBaseUrl,'http://localhost:8080/v1');
  assert.equal(initial.oauth.connected,false);
+ const forwarded=(host,origin)=>new Promise((resolve,reject)=>{
+   const req=httpRequest({hostname:'127.0.0.1',port,path:'/api/connections/openai/oauth/complete',method:'POST',
+     headers:{host,origin,'content-type':'application/json'}},async res=>{
+     let body='';for await (const chunk of res) body+=chunk;
+     resolve({status:res.statusCode,headers:res.headers,body:JSON.parse(body)});
+   });
+   req.on('error',reject);req.end(JSON.stringify({callbackUrl:'invalid'}));
+ });
+ for (const [host,origin] of [['localhost:14317','http://localhost:14317'],['mms.example.test','https://mms.example.test']]) {
+   const response=await forwarded(host,origin);
+   assert.equal(response.status,400);
+   assert.equal(response.headers['cache-control'],'no-store');
+   assert.match(response.body.error,/콜백 URL/);
+ }
+ assert.equal((await forwarded('localhost:14317','http://localhost:8888')).status,403);
+ assert.equal((await forwarded('mms.example.test','https://untrusted.example')).status,403);
+ assert.equal((await forwarded('untrusted.example','https://untrusted.example')).status,403);
  assert.equal(initial.connections.discord,false);
  assert.equal((await request('/connections/discord','POST',{key:'invalid'})).status,400);
  const webhook='https://discord.com/api/webhooks/123/fixture-token';
@@ -190,6 +207,27 @@ test('HTTP workflow persists todos, note versions and drafts; rejects unsafe req
    await page.goto(base+'/?view=settings');
    const table=page.getByRole('table',{name:'업무별 AI 모델'});
    await table.waitFor();
+   await table.getByRole('button',{name:'OpenAI 연결 설정'}).click();
+   await page.evaluate(()=>{window.open=()=>null;});
+   await table.getByRole('button',{name:'ChatGPT 로그인',exact:true}).click();
+   const approval=table.getByRole('link',{name:'ChatGPT 승인 페이지 열기'});
+   const auth=new URL(await approval.getAttribute('href'));
+   assert.equal(auth.origin,'https://auth.openai.com');
+   assert.equal(new URL(page.url()).origin,base);
+   const returnUrl=new URL(auth.searchParams.get('redirect_uri'));
+   returnUrl.search=new URLSearchParams({state:auth.searchParams.get('state'),error:'access_denied'});
+   await page.reload();
+   await table.getByRole('button',{name:'OpenAI 연결 설정'}).click();
+   await table.getByLabel('승인 후 콜백 URL').fill(returnUrl.href);
+   await table.getByRole('button',{name:'서버에서 로그인 완료'}).click();
+   await table.getByRole('alert').filter({hasText:'취소'}).waitFor();
+   assert.equal((await request('/state')).body.oauth.pendingUntil,null);
+   for (const [name,program] of [['Claude','claude'],['Gemini','agy']]) {
+     await table.getByRole('button',{name:name+' 연결 설정'}).click();
+     await table.getByRole('button',{name:process.platform==='win32'?'서버 터미널로 로그인':name+' 로그인',exact:true}).click();
+     assert.ok((await table.getByLabel('실행 계정용 명령').inputValue()).includes(program));
+     assert.ok(await table.getByRole('button',{name:'로그인 확인'}).isVisible());
+   }
    assert.equal(await page.getByRole('heading',{name:'업무에 사용할 AI'}).count(),0);
    async function persist(control) {
      const response=page.waitForResponse(r=>r.url().endsWith('/api/settings') && r.request().method()==='PUT');

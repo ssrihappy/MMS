@@ -7,7 +7,7 @@ MMS는 메일에서 회신할 내용과 할 일을 찾아 브리핑으로 보여
 Node.js 24.2 이상과 npm이 있는 Linux PC 또는 LXC에서 실행합니다. 설치할 때는 GitHub 릴리스의 패키지 주소를 사용합니다.
 
 ```sh
-npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz
+npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.1/mms-mail-secretary-0.1.1.tgz
 mms start
 ```
 
@@ -17,7 +17,7 @@ mms start
 
 | 환경 | 시작 방법 |
 | --- | --- |
-| Windows x64 | 릴리스의 `MMS-Setup-0.1.0-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
+| Windows x64 | 릴리스의 `MMS-Setup-0.1.1-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
 | Debian·Ubuntu LXC | 아래의 서비스 설치 명령으로 Node.js와 MMS를 함께 설치하면 컨테이너를 시작할 때마다 MMS가 실행됩니다. |
 | 일반 Linux | 위의 `npm install -g` 명령으로 설치하고 `mms start`로 실행합니다. |
 | 소스에서 실행 | Node.js 24.2 이상에서 `npm ci`, `npm run build`, `npm start`를 차례로 실행합니다. |
@@ -36,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/main/packaging/linux/
 sh /root/install-mms-lxc.sh
 ```
 
-설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.1.0 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
+설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.1.1 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
 
 **접속할 PC**의 PowerShell 또는 터미널에서 `USER`와 `LXC_IP`를 컨테이너의 SSH 로그인 계정과 IP 주소로 바꿔 실행합니다.
 
@@ -45,6 +45,12 @@ ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:4317:127.0.0.1:4317 USER@LXC_IP
 ```
 
 터널을 열어 둔 상태에서 PC 브라우저로 `http://127.0.0.1:4317`을 엽니다. SSH 계정 만들기, 서비스 상태 확인, 백업 방법은 [LXC 설치 안내](docs/INSTALL.md#proxmox-lxc에-설치하고-자동으로-시작하기)에서 확인할 수 있습니다.
+
+### 서버에서 AI 계정 연결
+
+**설정 및 연결 → AI 모델 설정 → 연결 설정**에서 시작합니다. ChatGPT는 PC 브라우저에서 승인합니다. 승인 후 PC의 루프백 주소에서 연결 오류가 나면 그 탭의 전체 주소를 MMS에 붙여넣고 **서버에서 로그인 완료**를 누릅니다.
+
+Claude와 Gemini(Antigravity)는 서버의 MMS 실행 계정에서 로그인합니다. npm 설치본은 SSH 터미널에서 `mms login claude` 또는 `mms login agy`를 실행합니다. LXC 서비스 설치본은 연결 설정에서 **root로 SSH 접속한 경우**를 펼쳐 해당 명령을 복사할 수 있습니다. [공급자별 로그인과 화면 예시](docs/USAGE.md#서버에서-ai-계정-연결)
 
 ## 주요 기능
 

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const images = join(root, 'docs/images');
+const images = process.argv[2] || join(root, 'docs/images');
 const data = await mkdtemp(join(tmpdir(), 'mms-docs-'));
 const portProbe = createServer();
 portProbe.listen(0, '127.0.0.1');
@@ -47,6 +47,12 @@ try {
   await shot(mail,'mail-settings');
   const ai=page.locator('section').filter({has:page.getByRole('heading',{name:'AI 모델 설정'})}).last();
   await shot(ai,'ai-settings');
+  await ai.getByRole('button',{name:'OpenAI 연결 설정'}).click();
+  await page.evaluate(()=>{window.open=()=>null;});
+  await ai.getByRole('button',{name:'ChatGPT 로그인',exact:true}).click();
+  await ai.getByRole('link',{name:'ChatGPT 승인 페이지 열기'}).waitFor();
+  await shot(ai,'remote-login');
+  await ai.getByRole('button',{name:'연결 해제',exact:true}).click();
   await page.setViewportSize({width:1440,height:1280});
   await page.getByRole('button',{name:'캘린더',exact:true}).click();
   await page.getByRole('button',{name:'일정 추가'}).click();
@@ -65,7 +71,7 @@ try {
   await page.reload();
   await page.getByRole('button',{name:'메모장',exact:true}).click();
   await page.getByRole('heading',{name:'예시 · 설치 확인'}).waitFor();
-  console.log('Captured five app views. Clean-state checks, calendar registration and note persistence passed.');
+  console.log('Captured six app views. Clean-state checks, remote sign-in, calendar registration and note persistence passed.');
 } finally {
   await browser?.close();
   server.kill();

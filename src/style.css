@@ -172,6 +172,12 @@
 .ai-models-panel .model-actions{justify-content:center}
 .ai-models-panel .model-management{background:#f6f8fb;padding:12px;text-align:left}
 .model-management .field{margin:0;min-width:175px;flex:1}
+.model-management .remote-login{display:grid;gap:8px;flex-basis:100%;max-width:780px;white-space:normal;color:#24344b;font-size:14px}
+.model-management .remote-login p{margin:0;line-height:1.6}
+.model-management .remote-login .field{min-width:0}
+.model-management .remote-login textarea{width:100%;font-family:monospace;resize:vertical;overflow-wrap:anywhere}
+.model-management .remote-login .button{justify-self:start}
+.model-management .remote-login summary{cursor:pointer}
 .ai-models-panel th{white-space:nowrap}
 .ai-models-panel .button{white-space:nowrap}
 
