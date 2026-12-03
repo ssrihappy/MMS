@@ -2,16 +2,27 @@
 
 MMS는 메일에서 회신할 내용과 할 일을 찾아 브리핑으로 보여 주는 개인용 앱입니다. 메일 계정 없이도 할 일, 캘린더, Markdown 메모를 쓸 수 있습니다. Windows PC 또는 Linux 컨테이너에서 서버를 실행하고 브라우저로 접속합니다.
 
-## 설치
+## npm으로 설치하기
+
+Node.js 24.2 이상과 npm이 있는 Linux PC 또는 LXC에서 실행합니다. 설치할 때는 GitHub 릴리스의 패키지 주소를 사용합니다.
+
+```sh
+npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz
+mms start
+```
+
+다음부터는 `mms start`만 실행합니다. 같은 PC에서는 브라우저로 `http://127.0.0.1:4317`을 엽니다. LXC에 설치했다면 접속할 PC에서 아래의 SSH 터널을 먼저 엽니다. 새 LXC에 Node.js와 npm을 준비하는 방법과 전역 설치 권한 오류(`EACCES`) 해결 방법은 [npm 설치 안내](docs/INSTALL.md#npm으로-설치하고-실행하기)에서 확인할 수 있습니다.
+
+## 환경별 설치
 
 | 환경 | 시작 방법 |
 | --- | --- |
 | Windows x64 | 릴리스의 `MMS-Setup-0.1.0-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
-| Debian·Ubuntu LXC | 아래 명령을 컨테이너 안에서 실행하면 MMS가 서비스로 설치되고 컨테이너를 시작할 때마다 실행됩니다. |
-| 일반 Linux | Node.js 24.2 이상과 npm이 있으면 아래의 사용자용 CLI 설치 명령을 실행합니다. |
+| Debian·Ubuntu LXC | 아래의 서비스 설치 명령으로 Node.js와 MMS를 함께 설치하면 컨테이너를 시작할 때마다 MMS가 실행됩니다. |
+| 일반 Linux | 위의 `npm install -g` 명령으로 설치하고 `mms start`로 실행합니다. |
 | 소스에서 실행 | Node.js 24.2 이상에서 `npm ci`, `npm run build`, `npm start`를 차례로 실행합니다. |
 
-브라우저 주소는 `http://127.0.0.1:4317`입니다. LXC는 SSH 터널로 연결합니다. 첫 실행 때 전용 데이터 폴더에 SQLite 저장소를 만듭니다. 초기 표시 이름은 **사용자**이며 메일, 계정, 초안, 일정, 할 일과 메모는 모두 0건입니다.
+첫 실행 때 전용 데이터 폴더에 SQLite 저장소를 만듭니다. 초기 표시 이름은 **사용자**이며 메일, 계정, 초안, 일정, 할 일과 메모는 모두 0건입니다.
 
 [배포 파일](https://github.com/ssrihappy/MMS/releases) · [Windows 및 LXC 설치 안내](docs/INSTALL.md) · [화면으로 보는 사용법](docs/USAGE.md)
 
@@ -34,15 +45,6 @@ ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:4317:127.0.0.1:4317 USER@LXC_IP
 ```
 
 터널을 열어 둔 상태에서 PC 브라우저로 `http://127.0.0.1:4317`을 엽니다. SSH 계정 만들기, 서비스 상태 확인, 백업 방법은 [LXC 설치 안내](docs/INSTALL.md#proxmox-lxc에-설치하고-자동으로-시작하기)에서 확인할 수 있습니다.
-
-### 일반 Linux에 사용자용 CLI 설치
-
-Node.js 24.2 이상과 npm이 있는 Linux에서 일반 사용자로 실행합니다.
-
-```sh
-npm install --global --prefix "$HOME/.local" --ignore-scripts --no-audit --no-fund https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz &&
-"$HOME/.local/bin/mms" start
-```
 
 ## 주요 기능
 

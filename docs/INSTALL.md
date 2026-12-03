@@ -1,6 +1,63 @@
 # MMS 설치하기
 
-Proxmox LXC에서는 MMS를 컨테이너 시작 시 자동으로 실행되는 서비스로 설치할 수 있습니다. Node.js가 있는 일반 Linux에서는 사용자용 CLI를, Windows에서는 설치 파일을 사용합니다. [릴리스 다운로드](https://github.com/ssrihappy/MMS/releases)
+Linux PC와 LXC에서는 npm으로 MMS를 설치할 수 있습니다. 새 Debian·Ubuntu LXC에 Node.js를 함께 설치하고 부팅할 때마다 MMS를 실행하려면 아래의 **Proxmox LXC에 설치하고 자동으로 시작하기**를 따릅니다. Windows에서는 설치 파일을 사용할 수 있습니다. [릴리스 다운로드](https://github.com/ssrihappy/MMS/releases)
+
+## npm으로 설치하고 실행하기
+
+Linux PC의 터미널이나 LXC 콘솔에서 `node --version`과 `npm --version`을 확인합니다. Node.js 24.2 이상과 npm이 필요합니다. [Node.js 다운로드](https://nodejs.org/en/download)
+
+GitHub에 배포한 MMS 0.1.0 패키지를 설치합니다.
+
+```sh
+npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz
+```
+
+`mms --version`이 `0.1.0`을 출력하면 설치된 것입니다. 서버를 시작합니다.
+
+```sh
+mms start
+```
+
+같은 PC에서는 브라우저로 `http://127.0.0.1:4317`을 엽니다. 원격 LXC에 설치했다면 아래 **3. PC 브라우저에서 접속**에 따라 PC에서 SSH 터널을 열고 같은 주소에 접속합니다.
+
+서버를 멈추려면 `mms start`를 실행한 터미널에서 `Ctrl+C`를 누릅니다. 다음에 사용할 때는 같은 계정으로 `mms start`를 실행합니다.
+
+### 새 LXC에 Node.js와 npm 준비하기
+
+Debian·Ubuntu LXC에서 `node`나 `npm`을 찾을 수 없거나 Node.js 버전이 24.2보다 낮을 때 이 단계를 진행합니다. `curl`이 없으면 컨테이너 콘솔에서 `root`로 설치합니다.
+
+```sh
+apt-get update && apt-get install -y ca-certificates curl
+```
+
+**MMS를 실행할 사용자**의 Bash 터미널에서 nvm으로 Node.js 24와 npm을 설치합니다. nvm과 Node.js는 이 사용자의 홈 폴더에 설치됩니다. [nvm 설치 안내](https://github.com/nvm-sh/nvm/tree/v0.41.0#installing-and-updating)
+
+```sh
+export NVM_DIR="$HOME/.nvm"
+mkdir -p "$NVM_DIR" &&
+curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh -o "$HOME/install-nvm.sh" &&
+bash "$HOME/install-nvm.sh" &&
+. "$NVM_DIR/nvm.sh" &&
+nvm install 24
+```
+
+`node --version`이 `v24.`로 시작하고 `npm --version`이 버전을 출력하면 같은 터미널에서 위의 MMS 설치 명령을 실행합니다.
+
+### 전역 설치 중 EACCES가 표시될 때
+
+현재 사용자의 홈 폴더에 설치합니다.
+
+```sh
+npm install -g --prefix "$HOME/.local" https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz
+export PATH="$HOME/.local/bin:$PATH"
+mms start
+```
+
+새 터미널에서도 `mms`를 쓰려면 위의 `export PATH` 한 줄을 셸 설정 파일에 추가합니다. 실행 파일을 전체 경로로 지정해도 됩니다.
+
+```sh
+"$HOME/.local/bin/mms" start
+```
 
 ## Proxmox LXC에 설치하고 자동으로 시작하기
 
@@ -59,14 +116,7 @@ ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:4317:127.0.0.1:4317 USER@LXC_IP
 
 Proxmox의 Debian 12 표준 템플릿(`debian-12-standard_12.12-1_amd64`)으로 만든 LXC에서 위 절차를 검증했습니다. 컨테이너를 껐다 켠 뒤 MMS가 자동으로 시작됐고 설치 후 작성한 메모를 다시 열 수 있었습니다.
 
-## 일반 Linux에 사용자용 CLI 설치
-
-Node.js 24.2 이상과 npm이 이미 설치된 Linux에서 사용합니다. systemd가 없는 컨테이너에서도 일반 사용자로 실행할 수 있습니다. 버전은 `node --version`과 `npm --version`으로 확인합니다. [Node.js 다운로드](https://nodejs.org/en/download)
-
-```sh
-npm install --global --prefix "$HOME/.local" --ignore-scripts --no-audit --no-fund https://github.com/ssrihappy/MMS/releases/download/v0.1.0/mms-mail-secretary-0.1.0.tgz &&
-"$HOME/.local/bin/mms" start
-```
+## npm으로 오프라인 설치하기
 
 오프라인으로 설치하려면 인터넷이 되는 PC에서 아래 첫 번째 명령으로 패키지를 받은 뒤 설치할 Linux에 복사합니다. 해당 파일이 있는 폴더에서 두 번째 명령부터 실행합니다. 패키지에는 화면과 실행에 필요한 의존성이 포함되어 있습니다.
 
@@ -78,13 +128,13 @@ mms --version
 mms start
 ```
 
-`mms --version`은 `0.1.0`을 출력하고 `mms start`는 접속 주소를 출력합니다. 같은 PC에서는 해당 주소를 엽니다. 원격 Linux에 접속하려면 위의 **PC 브라우저에서 접속** 단계와 같이 SSH 터널을 엽니다. CLI로 다른 포트를 쓰려면 `mms start --port 4320`을 실행하고 SSH 명령의 두 포트와 브라우저 주소를 모두 4320으로 맞춥니다. OAuth 콜백도 같은 포트를 사용합니다.
+CLI로 다른 포트를 쓰려면 `mms start --port 4320`을 실행하고 SSH 명령의 두 포트와 브라우저 주소를 모두 4320으로 맞춥니다. OAuth 콜백도 같은 포트를 사용합니다.
 
-기본 데이터 폴더는 `$XDG_DATA_HOME/mms`입니다. 해당 변수가 없으면 `~/.local/share/mms`를 사용합니다. 다른 경로를 쓰려면 `mms start --data-dir /경로/mms`를 실행합니다. 서버와 SSH 터널은 각 터미널에서 `Ctrl+C`로 종료합니다. 새 터미널에서도 `mms`를 사용하려면 셸 설정 파일에 위의 `export PATH`를 추가합니다.
+기본 데이터 폴더는 `$XDG_DATA_HOME/mms`입니다. 해당 변수가 없으면 `~/.local/share/mms`를 사용합니다. 다른 경로를 쓰려면 `mms start --data-dir /경로/mms`를 실행합니다.
 
-### 사용자용 CLI를 systemd로 계속 실행
+## npm으로 설치한 MMS를 systemd로 계속 실행하기
 
-사용자용 systemd가 실행되는 컨테이너에서는 먼저 터미널에서 실행한 MMS를 종료합니다. 아래 명령을 **CLI를 설치한 사용자**로 실행합니다.
+함께 제공하는 사용자 서비스는 `~/.local/bin/mms`를 실행합니다. 위의 홈 폴더 설치 방법으로 CLI를 설치한 뒤, 터미널에서 실행 중인 MMS를 종료합니다. 사용자용 systemd가 있는 환경에서 아래 명령을 **CLI를 설치한 사용자**로 실행합니다.
 
 ```sh
 mkdir -p "$HOME/.config/systemd/user"
@@ -96,7 +146,11 @@ systemctl --user status mms.service
 
 서비스는 `~/.local/bin`, `/usr/local/bin`, `/usr/bin` 또는 `/bin`에서 `node`를 찾습니다. 다른 경로에 설치했다면 `systemctl --user edit mms.service`로 서비스의 `PATH`를 설정합니다. 세션 종료 후에도 서비스를 유지하려면 컨테이너 관리자가 `loginctl enable-linger USER`를 실행합니다. 사용자용 systemd가 없는 환경에서는 `mms start`를 포그라운드로 실행할 수 있습니다.
 
-로그는 `journalctl --user -u mms.service`로 확인합니다. 설치를 해제하려면 서비스를 사용한 경우 먼저 `systemctl --user disable --now mms.service`로 종료하고 복사한 유닛을 제거합니다. 이어서 `npm uninstall --global --prefix "$HOME/.local" mms-mail-secretary`를 실행합니다.
+로그는 `journalctl --user -u mms.service`로 확인합니다.
+
+### npm 설치 제거
+
+사용자 서비스를 등록했다면 먼저 `systemctl --user disable --now mms.service`로 종료하고 복사한 유닛을 제거합니다. 기본 전역 경로에 설치했다면 `npm uninstall -g mms-mail-secretary`를 실행합니다. 홈 폴더에 설치했다면 `npm uninstall -g --prefix "$HOME/.local" mms-mail-secretary`를 실행합니다.
 
 ## Windows PC에 설치
 
