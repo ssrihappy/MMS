@@ -33,7 +33,7 @@ export function recordSent(workspace, mail) {
 
 export function archiveSentDraft(workspace,draft) {
   const sent=recordSent(workspace,{draftId:draft.id,subject:draft.subject,body:draft.body,recipients:[draft.to],
-    sentAt:draft.sentAt,messageId:draft.sentMessageId,replyToIds:draft.messageId?[draft.messageId]:[]});
+    sentAt:draft.sentAt,messageId:draft.sentMessageId,webId:draft.webId,replyToIds:draft.messageId?[draft.messageId]:[]});
   workspace.remove('drafts',draft.id);
   return sent;
 }

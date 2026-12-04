@@ -7,7 +7,8 @@ export default function AIModelsPanel({data,api,run}) {
   const [busy,setBusy]=useState(''),[expanded,setExpanded]=useState('');
   const [url,setUrl]=useState(settings.strataBaseUrl),[token,setToken]=useState('');
   const [authorization,setAuthorization]=useState(null),[callbackUrl,setCallbackUrl]=useState('');
-  const [expired,setExpired]=useState(null),[terminal,setTerminal]=useState(null);
+  const [expired,setExpired]=useState(null),[nativeAuth,setNativeAuth]=useState(null);
+  const [approval,setApproval]=useState(''),[terminal,setTerminal]=useState(null);
   const pendingUntil=data.oauth.pendingUntil;
   useEffect(()=>{
     setCallbackUrl('');
@@ -52,9 +53,25 @@ export default function AIModelsPanel({data,api,run}) {
     setCallbackUrl('');
     return act('openai',()=>api('/connections/openai/oauth/complete','POST',{callbackUrl:value}),'ChatGPT에 연결했습니다.');
   }
-  async function loginNative(provider,mode) {
-    const result=await act(provider,()=>api('/connections/'+provider+'/native-login','POST',{mode}));
-    if (result?.mode==='terminal') setTerminal({...result,provider});
+  async function loginNative(provider) {
+    const desktop=data.nativeAI?.[provider]?.desktopLogin;
+    const popup=desktop ? null : window.open('about:blank','mms-native-'+provider);
+    if (popup) popup.opener=null;
+    setNativeAuth(null);setApproval('');setTerminal(null);
+    const result=await act(provider,()=>api('/connections/'+provider+'/native-login','POST'));
+    if (result?.mode==='web') {
+      setNativeAuth({...result,provider});
+      if (popup && !popup.closed) popup.location.replace(result.url);
+    } else popup?.close();
+  }
+  function completeNative(event,provider) {
+    event.preventDefault();
+    const value=approval.trim();setApproval('');
+    return act(provider,async()=>{
+      await api('/connections/'+provider+'/native-login/complete','POST',{id:nativeAuth.id,value});
+      setNativeAuth(null);
+      return api('/ai/models?provider='+provider);
+    },'계정을 연결했습니다.');
   }
   function management(provider) {
     if (provider==='openai') return <>
@@ -63,7 +80,7 @@ export default function AIModelsPanel({data,api,run}) {
       {(data.oauth.connected || pendingUntil && expired!==pendingUntil) && <button className="text-btn" disabled={!!busy} onClick={()=>act(provider,()=>api('/connections/openai','DELETE'))}>연결 해제</button>}
       {pendingUntil && expired!==pendingUntil && <form className="remote-login" onSubmit={completeOpenAI}>
         {authorization?.expiresAt===pendingUntil && <a href={authorization.url} target="_blank" rel="noreferrer">ChatGPT 승인 페이지 열기</a>}
-        <p>PC에서 승인한 뒤 연결 오류가 뜨면 그 탭의 주소창에서 전체 URL을 복사하세요. 이곳에 붙여넣으면 서버에서 로그인을 마칩니다. 로그인 요청은 10분간 유효합니다.</p>
+        <p>승인 후 127.0.0.1 주소가 열리면 주소 앞부분을 {window.location.origin}으로 바꾸고 /auth/callback부터 끝까지 그대로 두세요. 전체 주소를 아래에 붙여넣어도 됩니다.</p>
         <label className="field">승인 후 콜백 URL<input type="password" autoComplete="off" spellCheck={false} value={callbackUrl}
           onChange={e=>setCallbackUrl(e.target.value)} placeholder="http://127.0.0.1:…/auth/callback?…"/></label>
         <button className="button" disabled={!!busy || !callbackUrl.trim()}>서버에서 로그인 완료</button>
@@ -72,20 +89,24 @@ export default function AIModelsPanel({data,api,run}) {
       {data.oauth.error && <span role="alert">{data.oauth.error}</span>}
     </>;
     if (provider!=='strata') return <>
-      <button className="button" disabled={!!busy} onClick={()=>loginNative(provider,'auto')}>{aiProviders[provider]} 로그인</button>
-      {data.nativeAI?.[provider]?.desktopLogin && <button className="text-btn" disabled={!!busy} onClick={()=>loginNative(provider,'terminal')}>서버 터미널로 로그인</button>}
-      {!data.nativeAI?.[provider]?.installed && <a className="text-btn" href={provider==='claude'?'https://code.claude.com/docs/en/setup':'https://antigravity.google/docs/install?tab=cli'} target="_blank" rel="noreferrer">공식 CLI 설치 안내</a>}
+      <button className="button" disabled={!!busy} onClick={()=>loginNative(provider)}>{aiProviders[provider]} 로그인</button>
+      <button className="text-btn" disabled={!!busy} onClick={async()=>{
+        const guide=await act(provider,()=>api('/connections/'+provider+'/native-login','POST',{mode:'terminal'}));
+        if(guide){setNativeAuth(null);setTerminal({...guide,provider});}
+      }}>서버 터미널로 로그인</button>
       {terminal?.provider===provider && <div className="remote-login">
-        <p>서버에 SSH로 접속해 MMS 실행 계정 <strong>{terminal.account}</strong>의 터미널에서 아래 명령을 실행하세요.</p>
-        <label className="field">실행 계정용 명령<textarea readOnly rows={2} value={terminal.command} onFocus={e=>e.target.select()}/></label>
-        {terminal.adminCommand && <details><summary>root로 SSH 접속한 경우</summary>
-          <label className="field">서비스 계정으로 실행하는 명령<textarea readOnly rows={3} value={terminal.adminCommand} onFocus={e=>e.target.select()}/></label></details>}
-        <p>{provider==='claude'?'Claude에서 /login을 선택하고 링크를 PC에서 여세요. 인증 코드가 표시되면 같은 터미널에 입력하세요.':'agy의 로그인 링크를 PC에서 열고, 발급된 코드를 같은 SSH 터미널에 입력하세요.'} 승인 후 로그인 확인을 누르세요.</p>
-        {provider==='claude' && <details><summary>승인 후 localhost 연결 오류가 뜰 때</summary>
-          <p>로그인 터미널을 그대로 두고 PC의 두 번째 터미널에서 아래 명령을 실행하세요. 두 PORT에는 콜백 주소의 포트 번호를, USER@SERVER에는 SSH 접속 계정과 서버 주소를 넣으세요. 터널이 열린 뒤 콜백 탭을 새로 고칩니다.</p>
-          <code>ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:PORT:127.0.0.1:PORT USER@SERVER</code></details>}
+        <label className="field">실행 계정용 명령<input readOnly value={terminal.command}/></label>
+        {terminal.adminCommand && <label className="field">관리자용 명령<input readOnly value={terminal.adminCommand}/></label>}
         <button className="button" disabled={!!busy} onClick={()=>load(provider)}>로그인 확인</button>
       </div>}
+      {!data.nativeAI?.[provider]?.installed && <a className="text-btn" href={provider==='claude'?'https://code.claude.com/docs/en/setup':'https://antigravity.google/docs/install?tab=cli'} target="_blank" rel="noreferrer">공식 CLI 설치 안내</a>}
+      {nativeAuth?.provider===provider && <form className="remote-login" onSubmit={e=>completeNative(e,provider)}>
+        <a href={nativeAuth.url} target="_blank" rel="noreferrer">승인 페이지 다시 열기</a>
+        <p>{provider==='claude' ? <>승인 후 localhost 또는 127.0.0.1 주소가 열리면 주소 앞부분(포트 포함)을 {window.location.origin}으로 바꾸세요. /callback부터 끝까지 그대로 두면 됩니다. 원래 주소나 승인 코드를 아래에 붙여넣어도 됩니다.</> :
+          'Google에서 승인한 뒤 표시되는 코드나 승인 완료 페이지의 전체 주소를 아래에 붙여넣으세요.'}</p>
+        <label className="field">승인 코드 또는 전체 주소<input type="password" autoComplete="off" spellCheck={false} value={approval} onChange={e=>setApproval(e.target.value)}/></label>
+        <button className="button" disabled={!!busy || !approval.trim()}>로그인 완료</button>
+      </form>}
     </>;
     return <>
       <label className="field">서버 주소<input type="url" value={url} onChange={e=>setUrl(e.target.value)}/></label>

@@ -224,7 +224,7 @@ test('HTTP workflow persists todos, note versions and drafts; rejects unsafe req
    assert.equal((await request('/state')).body.oauth.pendingUntil,null);
    for (const [name,program] of [['Claude','claude'],['Gemini','agy']]) {
      await table.getByRole('button',{name:name+' 연결 설정'}).click();
-     await table.getByRole('button',{name:process.platform==='win32'?'서버 터미널로 로그인':name+' 로그인',exact:true}).click();
+     await table.getByRole('button',{name:'서버 터미널로 로그인',exact:true}).click();
      assert.ok((await table.getByLabel('실행 계정용 명령').inputValue()).includes(program));
      assert.ok(await table.getByRole('button',{name:'로그인 확인'}).isVisible());
    }

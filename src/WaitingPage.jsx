@@ -1,12 +1,16 @@
 import React,{useEffect,useState} from 'react';
 import { Check, Clock, ExternalLink, RefreshCw, RotateCcw, Search } from 'lucide-react';
 import SentMail from './SentMail.jsx';
+import {MailFile,MailWebDialog} from './WebmailTools.jsx';
+import {webmailLinks} from '../shared/webmail-links.js';
 
 const statuses={waiting:'회신 대기',done:'완료'};
 const notices={done:'완료 처리했습니다.',auto:'완료 처리를 해제했습니다.',dismissed:'회신 대기에서 삭제했습니다.'};
 
 export default function WaitingPage({data,run,api,selected}) {
-  const state=data.waitingSync;
+  const state=data.waitingSync,sender=data.mailAccounts.find(row=>row.send);
+  const [web,setWeb]=useState(false);
+  const links=sender && webmailLinks(sender.provider,sender.email,data.settings.webmailUrl);
   const [filter,setFilter]=useState('waiting'),[search,setSearch]=useState('');
   const [expanded,setExpanded]=useState(selected),[checked,setChecked]=useState([]),[saving,setSaving]=useState(false);
   const query=search.trim().toLowerCase();
@@ -32,7 +36,10 @@ export default function WaitingPage({data,run,api,selected}) {
   const allSelected=rows.length>0 && selection.length===rows.length;
   return <section className="mail-panel waiting-list">
     <div className="section-heading"><h2>보낸메일함 <span>{rows.length}</span></h2><div className="inline">
-      {state.sourceError && data.mailAccounts.find(a=>a.send)?.provider==='mailplug' && <button className="button" disabled={!data.sendAccount||state.running} onClick={()=>refresh(true)}>웹메일로 연결</button>}
+      {sender && <a className="button" href={links.sent} target="_blank" rel="noreferrer">웹메일 보낸메일함</a>}
+      {sender && (state.sourceError || sender.access==='manual' || sender.access==='web' && !sender.webConnected) && <>
+        <button className="button" onClick={()=>setWeb(true)}>웹메일로 연결</button><MailFile account={sender.email} folder="sent" run={run}/></>}
+      {web && <MailWebDialog row={{email:sender.email,provider:sender.provider}} data={data} api={api} run={run} close={()=>setWeb(false)}/>}
       <button className="button" disabled={!data.sendAccount||state.running} onClick={()=>refresh(false)}>
         <RefreshCw size={14} className={state.running?'spin':''}/>{state.running?'분석 중':'회신 대기 분석'}</button>
     </div></div>

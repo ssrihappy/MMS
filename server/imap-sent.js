@@ -69,7 +69,7 @@ export async function collectImapSent(account,password,config,known,knownMessage
 }
 
 // One collector per mailbox. User-initiated refreshes also retry after IMAP settings change.
-export function sentCollector({account,password,webmail,imap=collectImapSent,now=Date.now}) {
+export function sentCollector({account,password,webmail,webAfterAuth=()=>null,imap=collectImapSent,now=Date.now}) {
   let retryAt=0, imapError='';
   return async (config,saved,interactive,background,persist)=>{
     const knownMessages=new Set(saved.map(m=>m.messageId).filter(Boolean));
@@ -80,6 +80,8 @@ export function sentCollector({account,password,webmail,imap=collectImapSent,now
         return {messages,method:'IMAP'};
       } catch (e) {
         imapError=e.message;
+        const pc=e.code==='imap_auth' && webAfterAuth();
+        if(pc) return pc.sent(config,saved,persist);
         retryAt=now()+(e.code==='imap_auth'?24*60:Math.max(5,config.pollMinutes))*60000;
       }
     }

@@ -213,3 +213,9 @@
   .note-edit-panes textarea { min-height: 180px; }
   .note-preview { border-inline-start: 0; border-top: 1px solid var(--line); }
 }
+.webmail-dialog { width: min(540px, 94vw); max-height: 88vh; overflow: auto; }
+.webmail-dialog p { margin: 6px 0 12px; line-height: 1.5; }
+.webmail-dialog h3 { margin-top: 20px; font-size: 15px; }
+.webmail-dialog ol { padding-left: 1.5em; line-height: 1.65; }
+.webmail-dialog li { margin: 6px 0; overflow-wrap: anywhere; }
+.webmail-dialog > .button:last-child { margin-top: 16px; }

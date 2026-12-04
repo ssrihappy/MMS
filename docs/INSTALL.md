@@ -2,17 +2,38 @@
 
 Linux PC와 LXC에서는 npm으로 MMS를 설치할 수 있습니다. 새 Debian·Ubuntu LXC에 Node.js를 함께 설치하고 부팅할 때마다 MMS를 실행하려면 아래의 **Proxmox LXC에 설치하고 자동으로 시작하기**를 따릅니다. Windows에서는 설치 파일을 사용할 수 있습니다. [릴리스 다운로드](https://github.com/ssrihappy/MMS/releases)
 
+## Mailplug 웹메일 연결 프로그램 실행하기
+
+메일 서버에서 IMAP 또는 POP3 인증을 거절할 때 PC에서 웹메일에 로그인해 LXC의 MMS와 연결할 수 있습니다. 운영할 때는 이 PC의 Chrome과 연결 프로그램이 실행되어 있어야 합니다.
+
+1. Windows 설치 파일로 업데이트한 PC에서는 시작 메뉴에서 **MMS 웹메일 연결**을 선택합니다. npm 패키지로 설치한 PC에서는 터미널에서 `mms webmail`을 실행합니다.
+2. 같은 PC에서 MMS 서버를 실행하면 기본 주소 `http://127.0.0.1:4317`을 사용합니다. 인증된 HTTPS 프록시가 있으면 그 주소를 입력합니다. LXC에 일반 HTTP로 접속 중이면 PC의 다른 터미널에서 아래 SSH 터널을 열고 그대로 둡니다. `USER@LXC_HOST`를 SSH로 접속할 사용자와 컨테이너 주소로 바꾸세요.
+
+   ```sh
+   ssh -N -L 4318:127.0.0.1:4317 USER@LXC_HOST
+   ```
+
+3. 터널을 사용할 때 Windows 프로그램에 `http://127.0.0.1:4318`을 입력합니다. npm으로 설치했다면 주소를 명령과 함께 지정할 수 있습니다.
+
+   ```sh
+   mms webmail --server http://127.0.0.1:4318
+   ```
+
+4. MMS의 **설정 및 연결 → 메일 계정 → 웹메일로 연결**에서 발급한 코드를 입력합니다. 열린 Chrome에서 메일 계정으로 로그인합니다. 연결 프로그램의 `Ctrl+C`로 연결을 종료합니다.
+
+전용 Chrome 프로필은 **연결 프로그램을 실행한 PC**의 MMS 데이터 폴더 아래 `mail-browsers/`에 계정별로 저장됩니다. Windows의 기본 위치는 `%LOCALAPPDATA%\MMS\data\mail-browsers\`입니다. Linux에서는 기본적으로 `~/.local/share/mms/mail-browsers/`에 저장합니다. [웹메일로 발송하고 회신하기](USAGE.md#imap-인증-실패-후-웹메일-사용하기)
+
 ## npm으로 설치하고 실행하기
 
 Linux PC의 터미널이나 LXC 콘솔에서 `node --version`과 `npm --version`을 확인합니다. Node.js 24.2 이상과 npm이 필요합니다. [Node.js 다운로드](https://nodejs.org/en/download)
 
-GitHub에 배포한 MMS 0.1.1 패키지를 설치합니다.
+GitHub에 배포한 MMS 0.1.2 패키지를 설치합니다.
 
 ```sh
-npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.1/mms-mail-secretary-0.1.1.tgz
+npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.2/mms-mail-secretary-0.1.2.tgz
 ```
 
-`mms --version`이 `0.1.1`을 출력하면 설치된 것입니다. 서버를 시작합니다.
+`mms --version`이 `0.1.2`을 출력하면 설치된 것입니다. 서버를 시작합니다.
 
 ```sh
 mms start
@@ -48,7 +69,7 @@ nvm install 24
 현재 사용자의 홈 폴더에 설치합니다.
 
 ```sh
-npm install -g --prefix "$HOME/.local" https://github.com/ssrihappy/MMS/releases/download/v0.1.1/mms-mail-secretary-0.1.1.tgz
+npm install -g --prefix "$HOME/.local" https://github.com/ssrihappy/MMS/releases/download/v0.1.2/mms-mail-secretary-0.1.2.tgz
 export PATH="$HOME/.local/bin:$PATH"
 mms start
 ```
@@ -92,7 +113,7 @@ ls -d "$(npm root -g --prefix "$HOME/.local")/mms-mail-secretary"
 예를 들어 Linux에서 프로그램을 `~/apps/mms` 아래에 설치하고 메일과 메모를 `~/mms-data`에 저장하려면 다음 두 줄을 실행합니다.
 
 ```sh
-npm install -g --prefix "$HOME/apps/mms" https://github.com/ssrihappy/MMS/releases/download/v0.1.1/mms-mail-secretary-0.1.1.tgz
+npm install -g --prefix "$HOME/apps/mms" https://github.com/ssrihappy/MMS/releases/download/v0.1.2/mms-mail-secretary-0.1.2.tgz
 "$HOME/apps/mms/bin/mms" start --data-dir "$HOME/mms-data"
 ```
 
@@ -109,7 +130,7 @@ systemctl show mms-lxc.service -p FragmentPath -p ExecStart
 ls -ld /var/lib/mms
 ```
 
-예를 들어 x86-64용 MMS 0.1.1의 프로그램 폴더는 `/opt/mms-lxc/mms-0.1.1-node-24.23.0-x64/app/`입니다. Proxmox 호스트에서 데이터 폴더를 확인하려면 `pct exec 101 -- ls -ld /var/lib/mms`의 `101`을 해당 컨테이너 번호로 바꿔 실행합니다.
+예를 들어 x86-64용 MMS 0.1.2의 프로그램 폴더는 `/opt/mms-lxc/mms-0.1.2-node-24.23.0-x64/app/`입니다. Proxmox 호스트에서 데이터 폴더를 확인하려면 `pct exec 101 -- ls -ld /var/lib/mms`의 `101`을 해당 컨테이너 번호로 바꿔 실행합니다.
 
 Windows EXE로 설치했다면 PowerShell에서 다음 명령으로 설치기가 등록한 폴더를 확인합니다. 프로그램 파일은 그 아래의 `app`에 있습니다.
 
@@ -135,7 +156,7 @@ curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/main/packaging/linux/
 sh /root/install-mms-lxc.sh
 ```
 
-설치기는 공식 Node.js 24.23.0과 MMS 0.1.1 릴리스를 내려받아 각각의 SHA-256을 확인합니다. 프로그램은 `/opt/mms-lxc`에 설치하고, `mms-lxc` 전용 사용자로 서비스를 시작합니다. 처음 설치하면 `/var/lib/mms`에 빈 데이터베이스를 만듭니다. 설치가 끝나면 `MMS 0.1.1 is ready at http://127.0.0.1:4317`이 표시됩니다.
+설치기는 공식 Node.js 24.23.0과 MMS 0.1.2 릴리스를 내려받아 각각의 SHA-256을 확인합니다. 프로그램은 `/opt/mms-lxc`에 설치하고, `mms-lxc` 전용 사용자로 서비스를 시작합니다. 처음 설치하면 `/var/lib/mms`에 빈 데이터베이스를 만듭니다. 설치가 끝나면 `MMS 0.1.2 is ready at http://127.0.0.1:4317`이 표시됩니다.
 
 ```sh
 systemctl is-enabled mms-lxc
@@ -178,14 +199,7 @@ runuser -u mms-lxc -- env HOME=/var/lib/mms bash -c 'set -o pipefail; cd "$HOME"
 runuser -u mms-lxc -- env HOME=/var/lib/mms bash -c 'set -o pipefail; cd "$HOME" && curl -fsSL https://antigravity.google/cli/install.sh | bash'
 ```
 
-PC에서 `ssh -t USER@LXC_IP`로 대화형 터미널을 엽니다. LXC 설치본의 명령은 `/opt/mms-lxc/bin/mms`에 있습니다. 아래 명령은 root 셸에서 선택한 서비스에 로그인합니다. 일반 SSH 계정에 관리 권한이 있으면 `runuser` 앞에 `sudo`를 붙입니다.
-
-```sh
-runuser -u mms-lxc -- env SSH_CONNECTION="$SSH_CONNECTION" SSH_TTY="$SSH_TTY" /opt/mms-lxc/bin/mms login claude
-runuser -u mms-lxc -- env SSH_CONNECTION="$SSH_CONNECTION" SSH_TTY="$SSH_TTY" /opt/mms-lxc/bin/mms login agy
-```
-
-npm으로 설치한 경우에는 MMS를 실행하는 계정에서 `mms login claude` 또는 `mms login agy`를 실행합니다. 별도 데이터 폴더를 쓰면 서버 시작 때와 같이 `--data-dir PATH`를 붙입니다. 승인 후 MMS에서 **로그인 확인**을 누릅니다. [화면으로 보는 서버 로그인](USAGE.md#서버에서-ai-계정-연결)
+설치 후 MMS의 **설정 및 연결 → AI 모델 설정**에서 Claude 또는 Gemini의 **연결 설정 → 로그인**을 선택합니다. 브라우저에서 계정 승인을 마치세요. [웹 로그인 사용법](USAGE.md#서버에서-ai-계정-연결)
 
 ### HTTPS 역방향 프록시를 사용하는 경우
 
@@ -216,8 +230,8 @@ Proxmox의 Debian 12 표준 템플릿(`debian-12-standard_12.12-1_amd64`)으로 
 오프라인으로 설치하려면 인터넷이 되는 PC에서 아래 첫 번째 명령으로 패키지를 받은 뒤 설치할 Linux에 복사합니다. 해당 파일이 있는 폴더에서 두 번째 명령부터 실행합니다. 패키지에는 화면과 실행에 필요한 의존성이 포함되어 있습니다.
 
 ```sh
-curl -fLO https://github.com/ssrihappy/MMS/releases/download/v0.1.1/mms-mail-secretary-0.1.1.tgz
-npm install --global --prefix "$HOME/.local" --offline --ignore-scripts --no-audit --no-fund ./mms-mail-secretary-0.1.1.tgz
+curl -fLO https://github.com/ssrihappy/MMS/releases/download/v0.1.2/mms-mail-secretary-0.1.2.tgz
+npm install --global --prefix "$HOME/.local" --offline --ignore-scripts --no-audit --no-fund ./mms-mail-secretary-0.1.2.tgz
 export PATH="$HOME/.local/bin:$PATH"
 mms --version
 mms start
@@ -247,7 +261,7 @@ systemctl --user status mms.service
 
 ## Windows PC에 설치
 
-1. x64 Windows PC에서 `MMS-Setup-0.1.1-windows-x64.exe`를 내려받습니다.
+1. x64 Windows PC에서 `MMS-Setup-0.1.2-windows-x64.exe`를 내려받습니다.
 2. 설치 파일을 실행합니다. 아래 화면에서 **설치**를 누르고 설치를 마칩니다.
 3. 시작 메뉴의 **MMS → MMS 시작**을 선택합니다. 기본 브라우저가 열리고 오늘의 브리핑이 나타납니다.
 4. 다시 접속하려면 `http://127.0.0.1:4317`을 엽니다. 서버를 멈추려면 시작 메뉴의 **MMS 종료**를 선택합니다.

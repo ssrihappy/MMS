@@ -24,8 +24,11 @@ import { sendDraft, recoverInterruptedSends, mailTransport } from './smtp.js';
 import {mailAccounts} from './mail-accounts.js';
 import {mailProviders} from '../shared/mail-providers.js';
 import {withImap,importImapInbox,appendDraft} from './provider-imap.js';
-import { gmailMessageUrl, originalView, webmailMessageUrl } from './original-view.js';
+import { gmailMessageUrl, mailplugSearchUrl, originalView, webmailMessageUrl } from './original-view.js';
 import { createBrowserMail } from './browser-mail.js';
+import {createMailWebBridge} from './mail-web-bridge.js';
+import {webMailbox,afterMailAuthFailure} from './web-mailbox.js';
+import {beginWebHandoff,cancelWebHandoff,importSentFile} from './web-handoff.js';
 import { createMailSync } from './mail-sync.js';
 import { createWaiting } from './waiting.js';
 import {sentCollector,readSentFolder} from './imap-sent.js';
@@ -61,6 +64,9 @@ app.use((req,res,next)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   next();
 });
+const webBridge=createMailWebBridge({notify:()=>emit()});
+const webToken=req=>/^Bearer ([\w-]{43})$/.exec(req.get('authorization') || '')?.[1];
+app.use('/api/mail/web/result',(req,res,next)=>{webBridge.authorize(webToken(req));next();},express.json({limit:'17mb'}));
 app.use(express.json({limit:'1mb'}));
 const events=new Set(); const emit=()=>events.forEach(r=>r.write('data: refresh\n\n'));
 const readGreeting=createBriefingGreeting({ai,store,emit});
@@ -98,26 +104,42 @@ function openMailbox(account) {
   const provider=accounts.get(account)?.provider || 'mailplug';
   const password=()=>vault.get('mail:'+account)?.password;
   const roles=()=>({receive:!!accounts.get(account)?.receive,send:!!account && accounts.sender===account});
+  const access=()=>accounts.get(account)?.access || 'password';
+  const pc=webMailbox({bridge:webBridge,account,workspace,url:()=>settings(workspace).webmailUrl});
+  const needWeb=()=>Object.assign(Error('설정 → 메일 계정에서 웹메일로 연결해 주세요.'),{code:'mail_login_required'});
   if (!workspace.get('meta','remove-decision-category')) workspace.transaction(()=>{
     for (const t of workspace.list('threads')) if (t.category==='결정 필요') workspace.put('threads',{...t,category:'회신 필요'});
     workspace.put('meta',{id:'remove-decision-category'});
   });
   const connector = {
-    status: () => ({ sessionAvailable: roles().receive && !!password(), busy: switching || resetting || importsPaused }),
+    status: () => ({ sessionAvailable: roles().receive && access()!=='manual' && (webBridge.connected(account) || access()==='password' && !!password()), busy: switching || resetting || importsPaused }),
     collect: async () => {
       if (!account) throw Error('설정에서 먼저 POP3 로그인을 해 주세요.');
       if (!roles().receive) throw Error('이 계정의 수신을 먼저 선택해 주세요.');
       const config=settings(workspace),limit=config.maxSyncMessages;
-      const result=provider!=='mailplug'?await withImap(provider,account,password(),c=>importImapInbox(c,workspace,account,limit)):
-        await withMailbox(account, box => importMailbox(box, workspace, account,limit), {password:password()});
+      let result;
+      if (access()==='web') result=await pc.inbox(limit);
+      else {
+        if(access()==='manual')throw needWeb();
+        result=await afterMailAuthFailure(()=>{
+          if(!password())throw needWeb();
+          return provider!=='mailplug'?withImap(provider,account,password(),c=>importImapInbox(c,workspace,account,limit)):
+            withMailbox(account, box=>importMailbox(box,workspace,account,limit),{password:password()});
+        },()=>pc.inbox(limit),()=>webBridge.connected(account));
+      }
       let classificationError=null;
       try {if(roles().receive) await classifyInbox(workspace,ai,config);} catch(error){classificationError=error.message;}
       return {...result,classificationError};
     },
   };
-  const collectSent=provider==='mailplug'?sentCollector({account,webmail,password}):async(config,saved,_interactive,_background,persist)=>{
+  const standardSent=provider==='mailplug'?sentCollector({account,webmail,password,webAfterAuth:()=>webBridge.connected(account)?pc:null}):async(config,saved,_interactive,_background,persist)=>{
     const ids=new Set(saved.map(m=>m.imapId)),messages=new Set(saved.map(m=>m.messageId));
     return {method:'IMAP',messages:await withImap(provider,account,password(),c=>readSentFolder(c,account,config,ids,messages,persist))};
+  };
+  const collectSent=(config,saved,interactive,background,persist)=>{
+    if(access()==='web')return pc.sent(config,saved,persist);
+    if(access()==='manual')return {messages:[],method:'가져온 .eml'};
+    return standardSent(config,saved,interactive,background,persist);
   };
   const waiting=createWaiting({workspace,account,collectSent,ai,emit,inboxThreads:()=>roles().receive?workspace.list('threads'):[]});
   const sync = createMailSync({ connector, store: workspace, settings, emit, afterSync:({added,error})=>{
@@ -145,7 +167,7 @@ function openMailbox(account) {
     }
     await pendingOriginals.get(thread.id);
   }
-  const box={account,provider,workspace,sync,todoAnalysis,waiting,ensureOriginal};
+  const box={account,provider,workspace,sync,todoAnalysis,waiting,ensureOriginal,pc,access};
   contexts.set(account,box);
   return box;
 }
@@ -180,20 +202,48 @@ app.get('/api/state',(req,res)=>{
   const {workspace,account,sync} = mailbox;
   const inboxes=receiveBoxes(),work=workBoxes();
   const sentItems=accounts.sender || !accounts.list.length?mailbox.waiting.listAll():[];
-  const threads=inboxes.flatMap(b=>b.workspace.list('threads').map(t=>({...t,mailAccount:b.account}))).sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt));
+  const threads=inboxes.flatMap(b=>b.workspace.list('threads').map(t=>({...t,mailAccount:b.account,mailAccess:b.access()}))).sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt));
   res.set('Cache-Control','no-store').json({
     settingsRevision,importsPaused,modelCatalogs:modelCatalogs(settings()),
-    mailAccounts:accounts.list.map(a=>({...a,send:a.email===accounts.sender,connected:!!vault.get('mail:'+a.email),sync:openMailbox(a.email).sync.state})),
+    mailAccounts:accounts.list.map(a=>({...a,send:a.email===accounts.sender,webConnected:webBridge.connected(a.email),connected:a.access==='web'?webBridge.connected(a.email):a.access!=='manual' && !!vault.get('mail:'+a.email),sync:openMailbox(a.email).sync.state})),
     sendAccount:accounts.sender,senderWeb:mailProviders[mailbox.provider].web,
     threads,greeting:readGreeting(threads.filter(needsReply).length,settings()),
     todos:work.flatMap(b=>b.workspace.list('todos')),notes:store.list('notes'),drafts:accounts.sender || !accounts.list.length?workspace.list('drafts'):[],settings:settings(),
     sentItems,waiting:sentItems.filter(m=>m.status==='waiting'),waitingSync:mailbox.waiting.state,
     todoAnalysis:work.find(b=>b.todoAnalysis.state.running)?.todoAnalysis.state || mailbox.todoAnalysis.state,
     sync:inboxes.find(b=>b.sync.state.running)?.sync.state || inboxes.map(b=>b.sync.state).sort((a,b)=>(b.lastAt||'').localeCompare(a.lastAt||''))[0] || {...sync.state,running:false,lastAt:null},
-    mailAccount:account,connections:{mail:accounts.list.some(a=>!!vault.get('mail:'+a.email)),openai:oauth.status().connected,claude:native.status.claude.connected,gemini:native.status.gemini.connected,strata:localHealth.connected,discord:!!discord.connection()},
+    mailAccount:account,connections:{mail:accounts.list.some(a=>a.access==='web'?webBridge.connected(a.email):a.access!=='manual' && !!vault.get('mail:'+a.email)),openai:oauth.status().connected,claude:native.status.claude.connected,gemini:native.status.gemini.connected,strata:localHealth.connected,discord:!!discord.connection()},
     nativeAI:native.status,aiVaultLocked:vault.locked,oauth:oauth.status(),localAI:{...localHealth,hasToken:!!vault.get('strata')?.token},audit:workspace.list('audit').slice(-50)
   });
 });
+function webAccount(input) {
+  const email=mailAddress(input.email),provider=input.provider ?? 'mailplug';
+  accounts.validate(provider,email);accounts.roles(input);
+  if(switching || resetting)throw Error('계정 작업이 진행 중입니다.');
+  return {email,provider,roles:{receive:input.receive,send:input.send}};
+}
+app.use('/api/mail/web',(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+app.post('/api/mail/web/pair',(req,res)=>{
+  const {email,provider,roles}=webAccount(req.body);
+  if(provider!=='mailplug')throw Error('PC 연결은 Mailplug 계정에서 사용할 수 있습니다.');
+  res.json(webBridge.issue(email,roles,settings().webmailUrl));
+});
+app.post('/api/mail/web/manual',(req,res)=>{
+  const {email,provider,roles}=webAccount(req.body);
+  webBridge.revoke(email);
+  accounts.update(email,provider,{...roles,access:'manual'});mailbox=primary();emit();res.json({ok:true});
+});
+app.post('/api/mail/web/claim',(req,res)=>res.json(webBridge.claim(req.body.code)));
+app.post('/api/mail/web/ready',(req,res)=>{
+  const result=webBridge.ready(webToken(req),mailAddress(req.body.email),(email,roles)=>{
+    accounts.update(email,'mailplug',{...roles,access:'web'});resumeImports();mailbox=primary();
+  });
+  const box=openMailbox(mailAddress(req.body.email));
+  box.sync.resetFailures();box.sync.tick().catch(()=>{});res.json(result);
+});
+app.post('/api/mail/web/next',(req,res)=>res.json(webBridge.next(webToken(req))));
+app.post('/api/mail/web/result',(req,res)=>res.json(webBridge.result(webToken(req),req.body)));
+app.post('/api/mail/web/leave',(req,res)=>{webBridge.leave(webToken(req));res.json({ok:true});});
 app.post('/api/mail/login', async(req,res)=>{
   const account = mailAddress(req.body?.email);
   const provider=req.body.provider ?? 'mailplug';
@@ -210,7 +260,7 @@ app.post('/api/mail/login', async(req,res)=>{
     else await withImap(provider,account,password,c=>c.mailboxOpen('INBOX',{readOnly:true}));
     await vault.set('mail:'+account, {password});
     resumeImports();
-    accounts.update(account,provider,req.body);mailbox=primary();emit();
+    accounts.update(account,provider,{...req.body,access:'password'});mailbox=primary();emit();
     const box=openMailbox(account);
     box.sync.resetFailures();
     if (accounts.get(account).receive) box.sync.synchronize().catch(()=>{});
@@ -221,7 +271,7 @@ app.patch('/api/mail/accounts/:email',(req,res)=>{
   if (switching) throw Error('계정 연결이 진행 중입니다.');
   const row=accounts.get(req.params.email);
   if (!row) return res.sendStatus(404);
-  accounts.update(row.email,row.provider,req.body);
+  accounts.update(row.email,row.provider,{receive:req.body.receive,send:req.body.send});
   mailbox=primary();emit();
   if (req.body.receive && !row.receive) openMailbox(row.email).sync.tick().catch(()=>{});
   res.json({ok:true});
@@ -231,6 +281,7 @@ async function disconnectMail(email) {
   if (switching) throw Error('계정 연결이 진행 중입니다.');
   switching=true;
   try {
+    webBridge.revoke(email);
     await vault.set('mail:'+email,null);accounts.remove(email);contexts.delete(email);mailbox=primary();emit();
   } finally {switching=false;}
 }
@@ -245,6 +296,19 @@ app.post('/api/connections/openai/oauth/complete',async(req,res)=>{
 app.post('/api/connections/:provider/native-login',async(req,res)=>{
   res.set('Cache-Control','no-store').json(await native.login(req.params.provider,req.body?.mode));
   emit();
+});
+app.post('/api/connections/:provider/native-login/complete',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  res.json(await native.webLogin.complete(req.params.provider,req.body?.id,req.body?.value));
+});
+app.get('/callback',async(req,res)=>{
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+  try {
+    await native.webLogin.completeClaudeCallback(new URL(req.originalUrl,'http://localhost').searchParams);
+    await native.check('claude');
+    emit();
+    res.redirect(303,'/?view=settings');
+  } catch { res.status(400).type('text').send('Claude 승인을 완료할 수 없습니다. MMS에서 로그인을 다시 시작해 주세요.'); }
 });
 app.get('/auth/callback',async(req,res)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'"});
@@ -313,6 +377,7 @@ app.get('/api/threads/:id/open', async (req, res) => {
     return res.redirect(gmailMessageUrl(account,thread.messageId));
   const url = webmailMessageUrl(thread.sourceUrl,inbox);
   if (url && req.query.local !== '1') return res.redirect(url);
+  if(provider==='mailplug' && req.mailbox.access()!=='password' && req.query.local!=='1')return res.redirect(mailplugSearchUrl(inbox,thread.subject));
   let warning;
   try {
     await ensureOriginal(thread);
@@ -480,10 +545,11 @@ app.delete('/api/notes/:id',(req,res)=>{
 app.put('/api/notes/:id',(req,res)=>{const n=lookup(store,'notes',req.params.id);if(typeof req.body.body!=='string')throw Error('메모 내용을 확인해 주세요.');if(n.body!==req.body.body)n.versions=[{body:n.body,at:n.updatedAt},...(n.versions||[])].slice(0,20);n.body=req.body.body;n.title=text(req.body.title,200);n.updatedAt=new Date().toISOString();res.json(store.put('notes',n));emit();});
 app.post('/api/drafts/generate',async(req,res)=>{
   const {workspace}=accounts.list.length?requireSender():req.mailbox, prompt=text(req.body.prompt,4000);
-  const thread=req.body.threadId?owner(receiveBoxes(),'threads',req.body.threadId).workspace.get('threads',req.body.threadId):null;
+  const sourceBox=req.body.threadId?owner(receiveBoxes(),'threads',req.body.threadId):null;
+  const thread=sourceBox?.workspace.get('threads',req.body.threadId);
   const content=await draftContent({ai,config:settings(workspace),prompt,thread,tone:req.body.tone,language:req.body.language});
   if (res.destroyed) return;
-  res.json(workspace.put('drafts',{...content,threadId:thread?.id,to:thread?.email||'',prompt,status:'local',
+  res.json(workspace.put('drafts',{...content,threadId:thread?.id,sourceAccount:sourceBox?.account,to:thread?.replyAddress || thread?.email || '',prompt,status:'local',
     messageId:thread?.messageId,sourceUrl:thread?.sourceUrl,updatedAt:new Date().toISOString()}));emit();
 });
 app.post('/api/drafts/:id/translate',async(req,res)=>{
@@ -497,19 +563,57 @@ app.delete('/api/drafts/:id',(req,res)=>{
   if (['sending','preparing_transfer','saving_remote'].includes(draft?.status)) throw Object.assign(Error('처리 중인 초안입니다.'),{status:409});
   ws.remove('drafts',req.params.id);res.json({ok:true});emit();
 });
-app.put('/api/drafts/:id',(req,res)=>{const d=lookup(req.mailbox.workspace,'drafts',req.params.id);if(['sent','sending','send_unknown','preparing_transfer','saving_remote','save_unknown'].includes(d.status))throw Object.assign(Error('현재 상태에서는 초안을 수정할 수 없습니다.'),{status:409});if(d.status==='saved')throw Error('이미 웹메일에 저장된 초안입니다.');for(const k of ['subject','body'])d[k]=text(req.body[k]);d.to=req.body.to===''?'':text(req.body.to);d.updatedAt=new Date().toISOString();d.sendError=null;res.json(req.mailbox.workspace.put('drafts',d));emit();});
+app.put('/api/drafts/:id',(req,res)=>{const d=lookup(req.mailbox.workspace,'drafts',req.params.id);if(['sent','sending','web_pending','send_unknown','preparing_transfer','saving_remote','save_unknown'].includes(d.status))throw Object.assign(Error('현재 상태에서는 초안을 수정할 수 없습니다.'),{status:409});if(d.status==='saved')throw Error('이미 웹메일에 저장된 초안입니다.');for(const k of ['subject','body'])d[k]=text(req.body[k]);d.to=req.body.to===''?'':text(req.body.to);d.updatedAt=new Date().toISOString();d.sendError=null;res.json(req.mailbox.workspace.put('drafts',d));emit();});
+app.post('/api/drafts/:id/web-handoff',(req,res)=>{
+  const draft=beginWebHandoff(requireSender(),req.params.id,req.body);emit();res.json(draft);
+});
+app.delete('/api/drafts/:id/web-handoff',(req,res)=>{
+  const draft=cancelWebHandoff(requireSender(),req.params.id);emit();res.json(draft);
+});
+app.post('/api/mail/sent-file',express.raw({type:'message/rfc822',limit:'12mb'}),async(req,res)=>{
+  const sender=requireSender();
+  if(req.query.account!==sender.account)throw Error('발신 계정이 변경되었습니다.');
+  const result=await importSentFile(sender,req.body,req.query.draft);
+  res.json(result);emit();
+});
+app.post('/api/mail/inbox-file',express.raw({type:'message/rfc822',limit:'12mb'}),async(req,res)=>{
+  const row=accounts.get(req.query.account);
+  if(!row?.receive || !Buffer.isBuffer(req.body))throw Error('수신 계정과 .eml 파일을 확인하세요.');
+  const mail=await parseOriginal(req.body);
+  const recipients=[mail.to,mail.cc,mail.bcc].flat().filter(Boolean).flatMap(v=>v.value.map(p=>p.address?.toLowerCase()));
+  if(!mail.messageId || !(recipients.includes(row.email) || ['delivered-to','x-original-to'].some(k=>String(mail.headers.get(k) || '').trim().toLowerCase()===row.email)))throw Error('이 계정으로 받은 메일의 원본인지 확인하세요.');
+  const box=openMailbox(row.email);
+  const result=await importMailbox({source:'eml',list:async()=>[{number:1,uid:'eml:'+mail.messageId}],headers:async()=>req.body,read:async()=>req.body},box.workspace,row.email,1);
+  res.json(result);emit();
+  if(result.added)classifyInbox(box.workspace,ai,settings(box.workspace)).then(emit).catch(()=>{});
+});
 app.post('/api/drafts/:id/send',async(req,res)=>{
   if (switching) throw Error('메일 계정 로그인 후 다시 시도해 주세요.');
   const config=settings();
   const sender=requireSender();
-  res.json(await sendDraft(sender, req.params.id, req.body, emit, account=>mailTransport(account,vault.get('mail:'+account)?.password,sender.provider)));
+  res.json(await sendDraft(sender,req.params.id,req.body,emit,async(account,draft)=>{
+    const webSend=async()=>({webId:String(await sender.pc.write('send',draft))});
+    if(sender.access()==='web')return {sendMail:webSend};
+    const password=vault.get('mail:'+account)?.password;
+    if(sender.access()==='manual' || !password && !webBridge.connected(account))throw Object.assign(Error('설정에서 웹메일로 연결하거나 초안에서 웹메일 발송을 선택하세요.'),{code:'mail_login_required'});
+    if(!password)return {sendMail:webSend};
+    const smtp=await mailTransport(account,password,sender.provider);
+    return {sendMail:mail=>afterMailAuthFailure(()=>smtp.sendMail(mail),webSend,()=>webBridge.connected(account)),close:()=>smtp.close()};
+  }));
   if (!req.mailbox.waiting.state.running) req.mailbox.waiting.refresh(config,false,true).catch(()=>{});
 });
 app.post('/api/drafts/:id/save',async(req,res)=>{
   const mailbox=requireSender(),config=settings();
   if (switching) throw Error('메일 계정 연결이 끝난 뒤 다시 시도해 주세요.');
   const {provider,account}=mailbox;
-  const save=provider==='mailplug'?(draft,start)=>webmail.saveDraft(config,account,draft,start):
+  if(mailbox.access()==='manual')throw Error('웹메일의 메일쓰기 화면에서 임시저장하세요.');
+  const save=mailbox.access()==='web'?async(draft,start)=>{
+    start();
+    try {
+      const remoteId=await mailbox.pc.write('save',draft);
+      return {remoteId,remoteUrl:new URL('/mail/draft',config.webmailUrl).href};
+    } catch(e) {if(e.code==='web_unknown')e.code='draft_save_unknown';throw e;}
+  }:provider==='mailplug'?(draft,start)=>webmail.saveDraft(config,account,draft,start):
     (draft,start)=>withImap(provider,account,vault.get('mail:'+account)?.password,c=>appendDraft(c,provider,account,draft,start));
   res.json(await transferDraft(mailbox,req.params.id,req.body,save,emit,
     ()=>mailbox.waiting.afterDraft(config).catch(()=>{})));
@@ -556,8 +660,10 @@ app.post('/api/reset/:scope',async(req,res)=>{
   resetting=true;
   try {
     if (scope==='accounts') {
+      webBridge.clear();
       await webmail.resetProfile();
       oauth.clearSession();
+      native.webLogin.close();
       vault.clearSession();
     }
     mailbox.workspace.transaction(()=>{
@@ -581,7 +687,8 @@ app.post('/api/reset/:scope',async(req,res)=>{
     res.json({ok:true});
   } finally { resetting=false; emit(); }
 });
-app.use('/api',(err,req,res,next)=>res.status(err.status||400).json({error:err.message||'요청을 처리하지 못했습니다.'}));
+app.use('/api',(err,req,res,next)=>res.status(err.status||400).json({error:err.message||'요청을 처리하지 못했습니다.',
+  ...(['EAUTH','imap_auth','mail_login_required'].includes(err.code)?{code:'mail_login_required'}:{})}));
 app.use('/api',(req,res)=>res.status(404).json({error:'API를 찾을 수 없습니다.'}));
 if (process.argv.includes('--production') || process.env.NODE_ENV === 'production') {
   const dist = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -616,5 +723,5 @@ const server=app.listen(port,'127.0.0.1',()=>{
   Promise.resolve(checks[taskConfig(settings(),'classification').provider]).then(()=>Promise.allSettled(receiveBoxes().map(b=>b.sync.tick()))).catch(()=>{});
 });
 let shuttingDown=false;
-async function shutdown(){if(shuttingDown)return;shuttingDown=true;server.close();for(const response of events)response.end();await webmail.close();store.db.close();process.exit(0);}
+async function shutdown(){if(shuttingDown)return;shuttingDown=true;server.close();native.webLogin.close();for(const response of events)response.end();await webmail.close();store.db.close();process.exit(0);}
 process.on('SIGINT',()=>shutdown());process.on('SIGTERM',()=>shutdown());
