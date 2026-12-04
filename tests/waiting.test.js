@@ -19,25 +19,25 @@ test('sent polling survives restart and coalesces draft transfers during a colle
   try {
     let waiting=load();
     await waiting.tick({});
-    time+=59*60000;
+    time+=29999;
     waiting=load();
     await waiting.refresh({},false,true);
     await waiting.tick({});
     assert.equal(calls,1);
-    time+=60000;
-    const hourly=waiting.tick({});
+    time++;
+    const poll=waiting.tick({});
     assert.equal(calls,2);
     const draft=waiting.afterDraft({});
     assert.equal(draft,waiting.afterDraft({}));
     assert.equal(calls,2);
-    release();await Promise.all([hourly,draft]);
+    release();await Promise.all([poll,draft]);
     assert.equal(calls,3);
-    time+=10*60000;
+    time+=10000;
     await waiting.afterDraft({});
     assert.equal(calls,4);
-    time+=50*60000;
+    time+=20000;
     await waiting.tick({});assert.equal(calls,4);
-    time+=10*60000;
+    time+=10000;
     await waiting.tick({});assert.equal(calls,5);
   } finally {store.db.close();}
 });

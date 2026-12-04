@@ -50,7 +50,7 @@ test('checklist periods, delayed completion, profile editing and account passwor
     const source=calendar.getByRole('group',{name:'견적 승인 일정 관리'}).getByRole('link',{name:'원문 링크'});
     assert.equal(await source.getAttribute('href'),'/api/sent/reply/open');
     assert.match(await (await fetch(base+'/api/sent/reply/open')).text(),/견적 승인/);
-    await calendar.getByRole('navigation').getByRole('button',{name:'회신대기',exact:true}).click();
+    await calendar.getByRole('navigation').getByRole('button',{name:'보낸메일함',exact:true}).click();
     await calendar.locator('#waiting-reply .mail-main').click();
     const followUp=calendar.waitForResponse(r=>r.url().endsWith('/api/waiting/reply') && r.request().method()==='PATCH');
     await calendar.getByLabel('확인 예정일').fill('2027-01-06');
@@ -78,10 +78,11 @@ test('checklist periods, delayed completion, profile editing and account passwor
     assert.equal((await changed).status(),200);
     await calendar.getByRole('button',{name:'캘린더',exact:true}).click();
     await calendar.getByRole('button',{name:'2027-01-07 일정 1건'}).waitFor();
-    await calendar.getByRole('navigation').getByRole('button',{name:'회신대기',exact:true}).click();
+    await calendar.getByRole('navigation').getByRole('button',{name:'보낸메일함',exact:true}).click();
     const sentPanel=calendar.locator('.waiting-list');
     await calendar.clock.setSystemTime(new Date());
-    assert.deepEqual(await sentPanel.locator('.tabs button').allTextContents(),['회신 대기','완료']);
+    assert.deepEqual(await sentPanel.locator('.tabs button').allTextContents(),['전체','회신 대기','완료']);
+    await sentPanel.getByRole('button',{name:'회신 대기',exact:true}).click();
     await sentPanel.getByRole('button',{name:'견적 승인 완료 처리'}).click();
     await sentPanel.locator('#waiting-reply').waitFor({state:'detached'});
     await sentPanel.getByRole('button',{name:'완료',exact:true}).click();
@@ -102,6 +103,7 @@ test('checklist periods, delayed completion, profile editing and account passwor
     await calendar.getByRole('button',{name:'선택 삭제 (1)'}).click();
     await calendar.locator('.sent-row').waitFor({state:'detached'});
     await calendar.reload();
+    await calendar.getByRole('button',{name:'회신 대기',exact:true}).click();
     await calendar.getByText('현재 분석된 회신 대기 항목이 없습니다.').or(calendar.getByText('설정에서 메일 계정을 연결해 주세요.',{exact:true})).first().waitFor();
     assert.equal((await (await fetch(base+'/api/state')).json()).waiting.length,0);
     assert.equal((await (await fetch(base+'/api/sent/reply')).json()).subject,'견적 승인');

@@ -21,8 +21,8 @@ test('sent backfill keeps its first-month boundary and skips deleted mail after 
     download:async uid=>{downloaded.push(uid);return {content:Readable.from(['body'])};}
   };
   const config={maxSyncMessages:1,syncDays:1};
-  const make=()=>createWaiting({workspace:ws,account,now:()=>time,ai:{},emit(){},collectSent:sentCollector({account,password:()=>'',webmail:{},
-    imap:(_a,_p,config,known,knownMessages,persist)=>readSentFolder(client,account,config,known,knownMessages,persist)})});
+  const make=()=>createWaiting({workspace:ws,account,now:()=>time,ai:{},emit(){},collectSent:sentCollector({account,
+    readImap:(config,known,knownMessages,persist)=>readSentFolder(client,account,config,known,knownMessages,persist)})});
   try {
     await make().syncSent(config);
     const [first]=ws.list('sent');ws.remove('sent',first.id);
@@ -44,8 +44,8 @@ test('IMAP reads the sent folder read-only, skips imported UIDs and attachments,
     mailboxOpen:async(path,options)=>{assert.equal(path,'INBOX.Sent');assert.equal(options.readOnly,true);return {uidValidity:41n};},
     search:async()=>[1,2,3],
     fetchAll:async uids=>{assert.deepEqual(uids,[3,2]);return uids.map(uid=>({uid,envelope:{
-      subject:'확인 요청',from:[{address:uid===3?'else@example.test':account}],cc:[{address:'partner@example.test'}],
-      date:new Date(),messageId:'<m2@example.test>'},bodyStructure:{type:'multipart/mixed',childNodes:[
+      subject:'확인 요청',from:[{address:uid===2?'alias@example.test':account}],cc:[{address:'partner@example.test'}],
+      date:uid===3?new Date(0):new Date(),messageId:'<m2@example.test>'},bodyStructure:{type:'multipart/mixed',childNodes:[
         {type:'text/plain',part:'1',disposition:'attachment'},{type:'text/html',part:'2'}]}}));},
     download:async(uid,part,options)=>{assert.equal(uid,2);assert.equal(part,'2');assert.equal(options.uid,true);
       return {content:Readable.from(['<p>회신 부탁드립니다.</p>'])};}
@@ -55,15 +55,14 @@ test('IMAP reads the sent folder read-only, skips imported UIDs and attachments,
   assert.deepEqual(sent.recipients,['partner@example.test']);assert.match(sent.body,/회신 부탁드립니다/);
 });
 
-test('saved credentials sync silently, auth refusal backs off, and web login only opens on request',async()=>{
+test('IMAP is preferred and a browser opens only after an explicit request',async()=>{
   const calls=[];let rejected=false;
-  const collect=sentCollector({account:'owner@example.test',password:()=>'fixture',now:()=>10000,
-    imap:async(account,password)=>{calls.push('imap');assert.equal(password,'fixture');
-      if(rejected)throw Object.assign(Error('IMAP 거절'),{code:'imap_auth'});return [];},
-    webmail:{collectSent:async(config,account,known,interactive)=>{calls.push(interactive?'login':'session');return [];}}});
+  const collect=sentCollector({account:'owner@example.test',
+    readImap:async()=>{calls.push('imap');if(rejected)throw Error('IMAP 거절');return [];},
+    webmail:{collectSent:async(_config,_account,_known,interactive)=>{assert.ok(interactive);calls.push('login');return [];}}});
   assert.equal((await collect({},[],false,true)).method,'IMAP');
-  rejected=true;assert.equal((await collect({},[],false,true)).method,'웹메일');
-  await collect({},[],false,true);await collect({},[],true,false);
+  rejected=true;await assert.rejects(collect({},[],false,true),/IMAP 거절/);
+  assert.equal((await collect({},[],true,false)).method,'웹메일');
   rejected=false;assert.equal((await collect({},[],false,false)).method,'IMAP');
-  assert.deepEqual(calls,['imap','imap','session','session','login','imap']);
+  assert.deepEqual(calls,['imap','imap','login','imap']);
 });

@@ -71,7 +71,7 @@ export function createStore(dir) {
   };
 }
 export function seed(store) {
- if (!store.get('settings','main')) store.put('settings',{id:'main',name:'사용자',budget:30,model:'',provider:'openai',pollMinutes:5,replyHours:24,quietStart:19,quietEnd:8,briefTime:'08:30',draftFolder:'Drafts',syncDays:30});
+ if (!store.get('settings','main')) store.put('settings',{id:'main',name:'사용자',budget:30,model:'',provider:'openai',replyHours:24,quietStart:19,quietEnd:8,briefTime:'08:30',draftFolder:'Drafts',syncDays:30});
  if (store.get('meta','pop3-cleanup-v1')) return;
  store.db.exec('BEGIN IMMEDIATE');
  try {

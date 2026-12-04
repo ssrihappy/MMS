@@ -1,5 +1,18 @@
 import tls from 'node:tls';
 import { Duplex } from 'node:stream';
+import {ImapFlow} from 'imapflow';
+import nodemailer from 'nodemailer';
+
+const verify=({user,pass})=>{
+  if (pass!=='fixture-'+user) throw Object.assign(Error('fixture authentication rejected'),{code:'EAUTH',authenticationFailed:true});
+};
+ImapFlow.prototype.connect=async function(){verify(this.options.auth);};
+ImapFlow.prototype.close=function(){};
+ImapFlow.prototype.list=async()=>[{name:'Sent',path:'Sent',specialUse:'\\Sent'}];
+ImapFlow.prototype.mailboxOpen=async()=>({uidValidity:1n});
+ImapFlow.prototype.search=async()=>[];
+nodemailer.createTransport=()=>{throw Error('Unexpected SMTP transport');};
+
 
 // Only the test server imports this module. Reject network access outside the fixture.
 tls.connect = ({host}) => {

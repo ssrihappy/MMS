@@ -1,3 +1,4 @@
+import {mailPollMs} from '../shared/mail-poll.js';
 import {taskConfig} from '../shared/ai-tasks.js';
 import { createHash } from 'node:crypto';
 import { dateKey, validDate } from '../shared/schedule.js';
@@ -26,6 +27,8 @@ export function recordSent(workspace, mail) {
       Math.abs(Date.parse(row.sentAt)-Date.parse(mail.sentAt))<60000 &&
       row.body.replace(/\s/g,'')===mail.body.replace(/\s/g,'') &&
       row.recipients.map(a=>a.toLowerCase()).sort().join(',')===mail.recipients.map(a=>a.toLowerCase()).sort().join(',')));
+  const draft=mail.messageId && workspace.list('drafts').find(d=>d.status==='saved' && d.remoteMessageId===mail.messageId);
+  if (draft) {mail={...mail,draftId:draft.id};workspace.remove('drafts',draft.id);}
   const id=match?.id || digest(mail.messageId || (mail.webId ? 'web:'+mail.webId : mail.imapId ? 'imap:'+mail.imapId : 'draft:'+mail.draftId));
   rememberSent(workspace,mail,id);
   return workspace.put('sent',{...match,...mail,id,messageId:mail.messageId || match?.messageId || null});
@@ -74,19 +77,20 @@ export function createWaiting({workspace,account,collectSent,ai,emit,inboxThread
     }
   });
   const sync=workspace.get('meta','sent-sync');
-  const state={running:false,sourceError:null,error:null,lastAt:sync?.lastAt || null,method:sync?.method || (sync?.lastAt?'웹메일':null),
+  const state={running:false,collecting:false,sourceError:null,error:null,lastAt:sync?.lastAt || null,method:sync?.method || (sync?.lastAt?'웹메일':null),
     analyzed:workspace.list('sent').filter(m=>m.analysis).length};
   let lastAttempt=sync?.attemptedAt ?? (sync?.lastAt ? Date.parse(sync.lastAt) : null);
-  const due=()=>lastAttempt===null || now()-lastAttempt>=60*60000;
-  function listAll() {
+  const due=()=>lastAttempt===null || now()-lastAttempt>=mailPollMs;
+  function listAll(includeAll=false) {
     const timestamp=now();
     return workspace.list('sent').sort((a,b)=>b.sentAt.localeCompare(a.sentAt)).flatMap(mail=>{
       const {id,subject,sentAt,recipients,analysis,sourceUrl,draftId,followUp}=mail;
-      if (mail.dismissedAt) return [];
       const done=mail.manualStatus==='done';
       const expiresAt=done?Date.parse(mail.completedAt)+completedRetentionMs:null;
-      if (done ? expiresAt<=timestamp : !analysis?.waiting) return [];
-      return [{id,subject,sentAt,recipients,sourceUrl,draftId,followUp,calendarEntries:mail.calendarEntries,...analysis,status:done?'done':'waiting',expiresAt,
+      const status=!mail.dismissedAt && done && expiresAt>timestamp?'done':
+        !mail.dismissedAt && !done && analysis?.waiting?'waiting':'sent';
+      if (!includeAll && status==='sent') return [];
+      return [{id,subject,sentAt,recipients,sourceUrl,draftId,followUp,calendarEntries:mail.calendarEntries,...analysis,status,expiresAt:status==='done'?expiresAt:null,
         preview:analysis?.summary || (mail.body || '').slice(0,160)}];
     });
   }
@@ -95,7 +99,8 @@ export function createWaiting({workspace,account,collectSent,ai,emit,inboxThread
   function syncSent(config,interactive=false,background=false,force=false) {
     if (collecting) return collecting;
     if (background && !force && !due()) return;
-    collecting=collect(config,interactive,background).finally(()=>{collecting=null;});
+    state.collecting=true;
+    collecting=collect(config,interactive,background).finally(()=>{collecting=null;state.collecting=false;emit();});
     return collecting;
   }
   async function collect(config,interactive,background) {
@@ -134,8 +139,12 @@ export function createWaiting({workspace,account,collectSent,ai,emit,inboxThread
     refreshing=analyze(config,interactive,background,force).finally(()=>{refreshing=null;});
     return refreshing;
   }
-  function tick(config) {
-    if (account && due()) return refresh(config,false,true);
+  function tick(config,{scheduled=false}={}) {
+    if (!account || (!scheduled && !due())) return;
+    // Collection continues on schedule even while an AI request from the previous cycle is pending.
+    const read=syncSent(config,false,true,scheduled);
+    if (refreshing) return read;
+    return refresh(config,false,true);
   }
   function afterDraft(config) {
     if (queuedDraft) return queuedDraft;
@@ -158,7 +167,10 @@ export function createWaiting({workspace,account,collectSent,ai,emit,inboxThread
         const version=digest(JSON.stringify([sent.body,sent.recipients,replies.map(t=>[t.id,t.body])]));
         if (sent.version!==version) pending.push({sent,replies,version});
       }
-      if (pending.length && !ai.available(config)) throw Error('설정에서 회신을 분석할 AI를 연결해 주세요.');
+      if (pending.length && !ai.available(config)) {
+        if (background) return {count:list().length};
+        throw Error('설정에서 회신을 분석할 AI를 연결해 주세요.');
+      }
       for (let start=0;start<pending.length;start+=3) {
         const batch=pending.slice(start,start+3);
         const messages=batch.map(({sent,replies},i)=>({n:i+1,subject:sent.subject,sentAt:sent.sentAt,

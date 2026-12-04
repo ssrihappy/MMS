@@ -23,7 +23,7 @@ test('legacy connection keeps both roles and sender selection survives restart',
   } finally {store.db.close();}
 });
 
-test('two provider inboxes share the briefing, and reply, draft transfer and SMTP use only the selected sender',async()=>{
+test('two provider inboxes share the briefing, and replies are handed off to the selected sender’s webmail',async()=>{
   const probe=createServer().listen(0,'127.0.0.1');await once(probe,'listening');
   const port=probe.address().port;await new Promise(r=>probe.close(r));
   const child=spawn(process.execPath,['--import','./tests/fixtures/provider-mail.js','server/index.js','--production'],{
@@ -48,9 +48,10 @@ test('two provider inboxes share the briefing, and reply, draft transfer and SMT
     const generate=()=>request('/drafts/generate','POST',{threadId:thread.id,prompt:'답장'});
     const d=await (await generate()).json(),review={to:d.to,body:d.body,subject:d.subject,updatedAt:d.updatedAt};
     assert.equal(d.to,'person@example.test');
-    assert.equal((await request('/drafts/'+d.id+'/send','POST',{...review,from:gmail})).status,409);
+    assert.equal((await request('/drafts/'+d.id+'/send','POST',{...review,from:gmail})).status,410);
     assert.equal((await request('/drafts/'+d.id+'/save','POST',{...review,from:naver})).status,200);
-    assert.equal((await request('/drafts/'+d.id+'/send','POST',{...review,from:naver})).status,200);
+    assert.equal((await request('/drafts/'+d.id+'/send','POST',{...review,from:naver})).status,410);
+    assert.equal((await state()).drafts[0].status,'saved');
     await request('/mail/accounts/'+gmail,'PATCH',{receive:false});
     assert.deepEqual((await state()).threads.map(t=>t.mailAccount),[naver]);
     assert.equal((await request('/threads/'+thread.id+'/open')).status,404);

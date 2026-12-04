@@ -1,11 +1,8 @@
 export function createMailSync({ connector, store, settings, emit = () => {}, afterSync = () => {}, now = Date.now }) {
   const saved = store.get('meta', 'mail-sync') || {};
-  const state = { running: false, lastAt: saved.lastAt || null, error: null, errorCode: null, added: saved.added || 0, scanned: saved.scanned || 0, remaining: saved.remaining || 0, failures: 0, nextAt: null };
+  const state = { running: false, method: saved.method || null, lastAt: saved.lastAt || null, error: null, errorCode: null, added: saved.added || 0, scanned: saved.scanned || 0, remaining: saved.remaining || 0, failures: 0, nextAt: null };
   let lastAttempt = saved.lastAt ? Date.parse(saved.lastAt) : null;
-  const delay = () => {
-    const interval = settings().pollMinutes * 60000;
-    return state.failures ? Math.min(Math.max(interval, 30 * 60000), interval * 2 ** Math.min(state.failures, 5)) : interval;
-  };
+  const delay = () => settings().pollMinutes * 60000;
   const notify = () => { state.nextAt = lastAttempt === null ? null : new Date(lastAttempt + delay()).toISOString(); emit(); };
   let inFlight;
   function synchronize() {
@@ -19,7 +16,7 @@ export function createMailSync({ connector, store, settings, emit = () => {}, af
     try {
       const result = await connector.collect(store, settings());
       Object.assign(state, result, { lastAt: new Date(now()).toISOString(), failures: 0 });
-      store.put('meta', { id: 'mail-sync', lastAt: state.lastAt, added: state.added, scanned: state.scanned, remaining: state.remaining });
+      store.put('meta', { id: 'mail-sync', lastAt: state.lastAt, method: state.method, added: state.added, scanned: state.scanned, remaining: state.remaining });
       return state;
     } catch (error) {
       state.error = error.message; state.errorCode = error.code || null; state.failures++;
@@ -29,11 +26,11 @@ export function createMailSync({ connector, store, settings, emit = () => {}, af
   return {
     state, synchronize,
     resetFailures() { state.failures = 0; state.error = null; state.errorCode = null; lastAttempt = null; notify(); },
-    async tick({join=false}={}) {
+    async tick({join=false,scheduled=false}={}) {
       if (join && inFlight) return inFlight;
       const mail = connector.status();
       if (state.running || mail.busy || !mail.sessionAvailable || mail.open || mail.status === 'login_required' || state.errorCode === 'mail_login_required') return;
-      if (lastAttempt !== null && now() - lastAttempt < delay()) return;
+      if (!scheduled && lastAttempt !== null && now() < lastAttempt + delay()) return;
       await synchronize();
     },
   };

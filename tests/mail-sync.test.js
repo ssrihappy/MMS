@@ -6,7 +6,7 @@ function fixture() {
   const entries = new Map();
   let time = Date.UTC(2026, 10, 11), calls = 0, failure = false;
   const mail = { status: 'closed', sessionAvailable: true, open: false, busy: false };
-  const settings = { pollMinutes: 5 };
+  const settings = { pollMinutes: 0.5 };
   const store = { get: (kind, id) => entries.get(id), put: (kind, value) => entries.set(value.id, value) };
   const connector = { status: () => mail, async collect() { calls++; if (failure) throw Error('일시적인 연결 오류'); return { added: 1, scanned: 30, remaining: 10 }; } };
   const make = () => createMailSync({ connector, store, settings: () => settings, now: () => time });
@@ -18,8 +18,8 @@ test('mail sync resumes a dormant saved session and retains successful status af
   await sync.tick(); assert.equal(f.calls(), 1);
   assert.equal(sync.state.scanned, 30);
   await sync.tick(); assert.equal(f.calls(), 1);
-  f.advance(4); await sync.tick({join:true}); assert.equal(f.calls(), 1);
-  f.advance(1); await sync.tick(); assert.equal(f.calls(), 2);
+  f.advance(0.499); await sync.tick({join:true}); assert.equal(f.calls(), 1);
+  f.advance(0.001); await sync.tick(); assert.equal(f.calls(), 2);
   const restarted = f.make();
   assert.equal(restarted.state.lastAt, sync.state.lastAt);
   assert.equal(restarted.state.scanned, 30);
@@ -27,13 +27,13 @@ test('mail sync resumes a dormant saved session and retains successful status af
   f.advance(5); await restarted.tick(); assert.equal(f.calls(), 3);
 });
 
-test('automatic sync keeps retrying beyond three failures with capped backoff and recovers', async () => {
+test('automatic sync keeps retrying beyond three failures on the next scheduled poll and recovers', async () => {
   const f = fixture(), sync = f.make(); f.fail(true);
   for (let i = 0; i < 6; i++) {
     await assert.rejects(() => sync.tick(), /연결 오류/);
     assert.equal(sync.state.failures, i + 1);
     const calls = f.calls(); await sync.tick(); assert.equal(f.calls(), calls);
-    f.advance(30);
+    f.advance(0.5);
   }
   f.fail(false); await sync.tick();
   assert.equal(f.calls(), 7); assert.equal(sync.state.failures, 0); assert.equal(sync.state.error, null);

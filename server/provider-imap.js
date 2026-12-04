@@ -1,5 +1,6 @@
 import {ImapFlow} from 'imapflow';
-import nodemailer from 'nodemailer';
+import MailComposer from 'nodemailer/lib/mail-composer/index.js';
+import {randomUUID} from 'node:crypto';
 import {loginName,mailProviders} from '../shared/mail-providers.js';
 import {importMailbox} from './pop3.js';
 import {initializeMailHistory} from './mail-history.js';
@@ -33,14 +34,15 @@ export async function importImapInbox(client,workspace,email,limit) {
   },headers:uid=>fetchPart(uid,'headers'),read:uid=>fetchPart(uid,'source')},workspace,email,limit);
 }
 
-export async function appendDraft(client,provider,email,draft,beforeWrite) {
+export async function appendDraft(client,provider,email,draft,beforeWrite,webmailUrl=mailProviders.mailplug.web) {
   const folders=await client.list();
-  const folder=folders.find(f=>f.specialUse==='\\Drafts') || folders.find(f=>/^(drafts?|임시(?:저장|보관|편지|메일)함?)$/i.test(f.name));
+  const folder=folders.filter(f=>!f.flags?.has('\\Noselect')).find(f=>f.specialUse==='\\Drafts' || f.flags?.has('\\Drafts')) || folders.find(f=>/^(drafts?|임시(?:저장|보관|편지|메일)함?)$/i.test(f.name));
   if (!folder) throw Error('IMAP 임시보관함을 찾을 수 없습니다.');
-  const {message}=await nodemailer.createTransport({streamTransport:true,buffer:true,newline:'windows'}).sendMail({
+  const remoteMessageId='<'+randomUUID()+'@'+email.split('@')[1]+'>';
+  const message=await new MailComposer({messageId:remoteMessageId,disableFileAccess:true,disableUrlAccess:true,
     from:email,to:draft.to,subject:draft.subject,text:draft.body,
     inReplyTo:draft.messageId || undefined,references:draft.messageId || undefined
-  });
+  }).compile().build();
   beforeWrite();
   try {
     const receipt=await client.append(folder.path,message,['\\Draft']);
@@ -49,5 +51,7 @@ export async function appendDraft(client,provider,email,draft,beforeWrite) {
     if (['NO','BAD'].includes(error.responseStatus)) throw Error('메일 서버가 임시저장을 거절했습니다.');
     throw Object.assign(Error('웹메일 임시보관함에서 저장 결과를 확인해 주세요.'),{code:'draft_save_unknown'});
   }
-  return {remoteUrl:provider==='gmail'?'https://mail.google.com/mail/?authuser='+encodeURIComponent(email)+'#drafts':mailProviders.naver.web};
+  const remoteUrl=provider==='mailplug'?new URL('/mail/draft',webmailUrl).href:
+    provider==='gmail'?'https://mail.google.com/mail/?authuser='+encodeURIComponent(email)+'#drafts':mailProviders[provider].web;
+  return {remoteUrl,remoteMessageId};
 }

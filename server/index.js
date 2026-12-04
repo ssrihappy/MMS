@@ -19,11 +19,12 @@ import { createVault } from './vault.js';
 import { createOAuth } from './oauth.js';
 import { createTodoAnalysis, recordTodoAnalysis } from './todo-analysis.js';
 import { createAI } from './ai.js';
-import { withMailbox, importMailbox, mailAddress, parseOriginal, restoreOriginal } from './pop3.js';
-import { sendDraft, recoverInterruptedSends, mailTransport } from './smtp.js';
+import { mailAddress, parseOriginal, restoreOriginal } from './pop3.js';
 import {mailAccounts} from './mail-accounts.js';
 import {mailProviders} from '../shared/mail-providers.js';
-import {withImap,importImapInbox,appendDraft} from './provider-imap.js';
+import {appendDraft} from './provider-imap.js';
+import {checkMailAccess,createMailAccess} from './mail-access.js';
+import {mailPollMs} from '../shared/mail-poll.js';
 import { gmailMessageUrl, originalView, webmailMessageUrl } from './original-view.js';
 import { createBrowserMail } from './browser-mail.js';
 import { createMailSync } from './mail-sync.js';
@@ -96,33 +97,30 @@ function openMailbox(account) {
   if (contexts.has(account)) return contexts.get(account);
   const workspace = mailboxStore(store, account);
   const provider=accounts.get(account)?.provider || 'mailplug';
-  const password=()=>vault.get('mail:'+account)?.password;
+  const credential=()=>vault.get('mail:'+account);
+  const access=createMailAccess({account,provider,workspace,credential});
   const roles=()=>({receive:!!accounts.get(account)?.receive,send:!!account && accounts.sender===account});
   if (!workspace.get('meta','remove-decision-category')) workspace.transaction(()=>{
     for (const t of workspace.list('threads')) if (t.category==='결정 필요') workspace.put('threads',{...t,category:'회신 필요'});
     workspace.put('meta',{id:'remove-decision-category'});
   });
   const connector = {
-    status: () => ({ sessionAvailable: roles().receive && !!password(), busy: switching || resetting || importsPaused }),
-    collect: async () => {
-      if (!account) throw Error('설정에서 먼저 POP3 로그인을 해 주세요.');
+    status: () => ({sessionAvailable:roles().receive && !!credential()?.password,busy:switching || resetting || importsPaused}),
+    async collect() {
       if (!roles().receive) throw Error('이 계정의 수신을 먼저 선택해 주세요.');
-      const config=settings(workspace),limit=config.maxSyncMessages;
-      const result=provider!=='mailplug'?await withImap(provider,account,password(),c=>importImapInbox(c,workspace,account,limit)):
-        await withMailbox(account, box => importMailbox(box, workspace, account,limit), {password:password()});
-      let classificationError=null;
-      try {if(roles().receive) await classifyInbox(workspace,ai,config);} catch(error){classificationError=error.message;}
-      return {...result,classificationError};
+      return access.inbox(settings(workspace).maxSyncMessages);
     },
   };
-  const collectSent=provider==='mailplug'?sentCollector({account,webmail,password}):async(config,saved,_interactive,_background,persist)=>{
-    const ids=new Set(saved.map(m=>m.imapId)),messages=new Set(saved.map(m=>m.messageId));
-    return {method:'IMAP',messages:await withImap(provider,account,password(),c=>readSentFolder(c,account,config,ids,messages,persist))};
-  };
+  const collectSent=sentCollector({account,webmail:provider==='mailplug'?webmail:null,
+    readImap:(config,ids,messages,persist)=>access.imap(client=>readSentFolder(client,account,config,ids,messages,persist))});
   const waiting=createWaiting({workspace,account,collectSent,ai,emit,inboxThreads:()=>roles().receive?workspace.list('threads'):[]});
-  const sync = createMailSync({ connector, store: workspace, settings, emit, afterSync:({added,error})=>{
-    if (roles().send && added && !error) waiting.refresh(settings(workspace),false,true).catch(()=>{});
-  } });
+  const sync=createMailSync({connector,store:workspace,settings:()=>settings(workspace),emit,afterSync(state){
+    if (state.error || state.classifying || !roles().receive) return;
+    state.classifying=true;
+    classifyInbox(workspace,ai,settings(workspace))
+      .then(()=>{state.classificationError=null;},error=>{state.classificationError=error.message;})
+      .finally(()=>{state.classifying=false;emit();});
+  }});
   const todoAnalysis=createTodoAnalysis({workspace,account,ai,emit,roles,settings:()=>settings(workspace),async prepare(config){
     const issues=[];
     await sync.tick({join:true}).catch(()=>{});
@@ -145,7 +143,7 @@ function openMailbox(account) {
     }
     await pendingOriginals.get(thread.id);
   }
-  const box={account,provider,workspace,sync,todoAnalysis,waiting,ensureOriginal};
+  const box={account,provider,workspace,access,sync,todoAnalysis,waiting,ensureOriginal};
   contexts.set(account,box);
   return box;
 }
@@ -179,12 +177,12 @@ const text=(v,max=50000)=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw
 app.get('/api/state',(req,res)=>{
   const {workspace,account,sync} = mailbox;
   const inboxes=receiveBoxes(),work=workBoxes();
-  const sentItems=accounts.sender || !accounts.list.length?mailbox.waiting.listAll():[];
+  const sentItems=accounts.sender || !accounts.list.length?mailbox.waiting.listAll(true):[];
   const threads=inboxes.flatMap(b=>b.workspace.list('threads').map(t=>({...t,mailAccount:b.account}))).sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt));
   res.set('Cache-Control','no-store').json({
-    settingsRevision,importsPaused,modelCatalogs:modelCatalogs(settings()),
-    mailAccounts:accounts.list.map(a=>({...a,send:a.email===accounts.sender,connected:!!vault.get('mail:'+a.email),sync:openMailbox(a.email).sync.state})),
-    sendAccount:accounts.sender,senderWeb:mailProviders[mailbox.provider].web,
+    settingsRevision,importsPaused,localBrowserAvailable:process.platform==='win32' || !!process.env.DISPLAY,modelCatalogs:modelCatalogs(settings()),
+    mailAccounts:accounts.list.map(a=>({...a,send:a.email===accounts.sender,connected:!!vault.get('mail:'+a.email),protocols:openMailbox(a.email).access.protocols,sync:openMailbox(a.email).sync.state})),
+    sendAccount:accounts.sender,senderWeb:mailbox.provider==='mailplug'?settings().webmailUrl:mailProviders[mailbox.provider].web,
     threads,greeting:readGreeting(threads.filter(needsReply).length,settings()),
     todos:work.flatMap(b=>b.workspace.list('todos')),notes:store.list('notes'),drafts:accounts.sender || !accounts.list.length?workspace.list('drafts'):[],settings:settings(),
     sentItems,waiting:sentItems.filter(m=>m.status==='waiting'),waitingSync:mailbox.waiting.state,
@@ -203,28 +201,47 @@ app.post('/api/mail/login', async(req,res)=>{
   try {
     let password=appPassword(req.body?.password);
     if (provider==='gmail') password=password.replace(/ /g,'');
-    if (!(req.body.receive ?? accounts.get(account)?.receive ?? true) && (req.body.send ?? accounts.sender===account)) {
-      const transport=await mailTransport(account,password,provider);
-      try {await transport.verify();} finally {transport.close();}
-    } else if (provider==='mailplug') await withMailbox(account, async () => {}, {password});
-    else await withImap(provider,account,password,c=>c.mailboxOpen('INBOX',{readOnly:true}));
-    await vault.set('mail:'+account, {password});
-    resumeImports();
-    accounts.update(account,provider,req.body);mailbox=primary();emit();
+    const row=accounts.get(account);
+    const roles={receive:req.body.receive ?? row?.receive ?? true,send:req.body.send ?? (row?accounts.sender===account:!accounts.list.length)};
+    if (!roles.receive && !roles.send) throw Error('수신 또는 발신을 선택해 주세요.');
+    const protocols=await checkMailAccess(provider,account,password,roles);
+    if (!Object.values(protocols).some(check=>check.ok))
+      throw Error(Object.entries(protocols).map(([name,check])=>name.toUpperCase()+' '+check.detail).join(' / '));
+    await vault.set('mail:'+account,{password,protocols});
+    accounts.update(account,provider,roles);
+    resumeImports();mailbox=primary();
     const box=openMailbox(account);
+    box.access.reset(protocols);
     box.sync.resetFailures();
-    if (accounts.get(account).receive) box.sync.synchronize().catch(()=>{});
-    res.json({ account });
+    if (roles.receive) box.sync.synchronize().catch(()=>{});
+    if (roles.send) box.waiting.syncSent(settings(box.workspace))?.catch(()=>{});
+    emit();res.json({account,protocols});
   } finally { switching = false; }
 });
-app.patch('/api/mail/accounts/:email',(req,res)=>{
+app.patch('/api/mail/accounts/:email',async(req,res)=>{
   if (switching) throw Error('계정 연결이 진행 중입니다.');
   const row=accounts.get(req.params.email);
   if (!row) return res.sendStatus(404);
-  accounts.update(row.email,row.provider,req.body);
-  mailbox=primary();emit();
-  if (req.body.receive && !row.receive) openMailbox(row.email).sync.tick().catch(()=>{});
-  res.json({ok:true});
+  accounts.roles(req.body);
+  const box=openMailbox(row.email);
+  const roles={receive:req.body.receive ?? row.receive,send:req.body.send ?? (accounts.sender===row.email)};
+  const enabling=(roles.receive && !row.receive) || (roles.send && accounts.sender!==row.email);
+  switching=true;
+  try {
+    const credential=vault.get('mail:'+row.email);
+    if (enabling && credential?.password) {
+      const protocols=await checkMailAccess(row.provider,row.email,credential.password,roles);
+      await vault.set('mail:'+row.email,{...credential,protocols});box.access.reset(protocols);
+    }
+    accounts.update(row.email,row.provider,roles);
+    mailbox=primary();
+  } finally {switching=false;}
+  if (enabling) {
+    box.sync.resetFailures();
+    if (roles.receive) box.sync.tick().catch(()=>{});
+    if (roles.send && !importsPaused) box.waiting.syncSent(settings(box.workspace));
+  }
+  emit();res.json({ok:true});
 });
 async function disconnectMail(email) {
   if (!accounts.get(email)) return;
@@ -405,6 +422,12 @@ app.get('/api/sent/:id/open',(req,res)=>{
 app.post('/api/waiting/refresh',async(req,res)=>res.json(await req.mailbox.waiting.refresh(settings(),req.body?.connect===true)));
 app.delete('/api/waiting',(req,res)=>{req.mailbox.waiting.updateStatus(req.body?.ids,'dismissed');res.json({ok:true});});
 app.patch('/api/waiting',(req,res)=>{req.mailbox.waiting.updateStatus(req.body?.ids,req.body?.status);res.json({ok:true});});
+app.post('/api/sent/sync',async(req,res)=>{
+  const sender=requireSender();resumeImports();
+  await sender.waiting.syncSent(settings(sender.workspace));
+  if (sender.waiting.state.sourceError) throw Error(sender.waiting.state.sourceError);
+  res.json({lastAt:sender.waiting.state.lastAt});
+});
 app.get('/api/sent/:id',(req,res)=>{
   const {subject,body,recipients,sentAt}=lookup(req.mailbox.workspace,'sent',req.params.id);
   res.json({subject,body,recipients,sentAt});
@@ -498,19 +521,20 @@ app.delete('/api/drafts/:id',(req,res)=>{
   ws.remove('drafts',req.params.id);res.json({ok:true});emit();
 });
 app.put('/api/drafts/:id',(req,res)=>{const d=lookup(req.mailbox.workspace,'drafts',req.params.id);if(['sent','sending','send_unknown','preparing_transfer','saving_remote','save_unknown'].includes(d.status))throw Object.assign(Error('현재 상태에서는 초안을 수정할 수 없습니다.'),{status:409});if(d.status==='saved')throw Error('이미 웹메일에 저장된 초안입니다.');for(const k of ['subject','body'])d[k]=text(req.body[k]);d.to=req.body.to===''?'':text(req.body.to);d.updatedAt=new Date().toISOString();d.sendError=null;res.json(req.mailbox.workspace.put('drafts',d));emit();});
-app.post('/api/drafts/:id/send',async(req,res)=>{
-  if (switching) throw Error('메일 계정 로그인 후 다시 시도해 주세요.');
-  const config=settings();
-  const sender=requireSender();
-  res.json(await sendDraft(sender, req.params.id, req.body, emit, account=>mailTransport(account,vault.get('mail:'+account)?.password,sender.provider)));
-  if (!req.mailbox.waiting.state.running) req.mailbox.waiting.refresh(config,false,true).catch(()=>{});
-});
+// Older clients must not interpret a draft save as a successful delivery.
+app.post('/api/drafts/:id/send',(req,res)=>res.status(410).json({error:'웹메일 임시보관함에서 받는 사람과 내용을 확인한 뒤 보내기를 눌러 주세요.'}));
 app.post('/api/drafts/:id/save',async(req,res)=>{
   const mailbox=requireSender(),config=settings();
   if (switching) throw Error('메일 계정 연결이 끝난 뒤 다시 시도해 주세요.');
   const {provider,account}=mailbox;
-  const save=provider==='mailplug'?(draft,start)=>webmail.saveDraft(config,account,draft,start):
-    (draft,start)=>withImap(provider,account,vault.get('mail:'+account)?.password,c=>appendDraft(c,provider,account,draft,start));
+  const save=async(draft,start)=>{
+    let writing=false;
+    try {return await mailbox.access.imap(c=>appendDraft(c,provider,account,draft,()=>{writing=true;start();},config.webmailUrl));}
+    catch (error) {
+      if (writing || provider!=='mailplug' || (process.platform!=='win32' && !webmail.status().sessionAvailable)) throw error;
+      return webmail.saveDraft(config,account,draft,start);
+    }
+  };
   res.json(await transferDraft(mailbox,req.params.id,req.body,save,emit,
     ()=>mailbox.waiting.afterDraft(config).catch(()=>{})));
 });
@@ -551,7 +575,7 @@ app.post('/api/notify/discord/test',async(req,res)=>{await discord.send('알림 
 app.post('/api/reset/:scope',async(req,res)=>{
   const {scope}=req.params;
   if (!['mail','work','accounts'].includes(scope) || req.body?.confirm!==scope) throw Error('초기화할 데이터를 확인해 주세요.');
-  const busy=[...contexts.values()].some(box=>box.sync.state.running || box.waiting.state.running || box.todoAnalysis.state.running);
+  const busy=[...contexts.values()].some(box=>box.sync.state.running || box.sync.state.classifying || box.waiting.state.running || box.waiting.state.collecting || box.todoAnalysis.state.running);
   if (busy || activeRequests || switching || webmail.status().busy) return res.status(409).json({error:'진행 중인 작업이 끝난 뒤 초기화를 다시 시도해 주세요.'});
   resetting=true;
   try {
@@ -592,7 +616,18 @@ if (process.argv.includes('--production') || process.env.NODE_ENV === 'productio
   const vite = await createServer({server:{middlewareMode:true,fs:{deny:['**/key.txt','**/data/**','.env','.env.*','*.{crt,pem}','**/.git/**']}},appType:'spa'});
   app.use(vite.middlewares);
 }
-setInterval(()=>{for(const box of receiveBoxes()){const {workspace}=box;for(const t of workspace.list('threads'))if(t.state==='on_hold'&&t.snoozeUntil&&new Date(t.snoozeUntil)<=new Date()){workspace.put('threads',{...t,state:'open',snoozeUntil:null});emit();}box.sync.tick().catch(()=>{});}},30000).unref();
+function pollMail() {
+  if (switching || resetting || importsPaused) return;
+  for (const box of receiveBoxes()) {
+    for (const t of box.workspace.list('threads')) if (t.state==='on_hold' && t.snoozeUntil && new Date(t.snoozeUntil)<=new Date()) {
+      box.workspace.put('threads',{...t,state:'open',snoozeUntil:null});emit();
+    }
+    box.sync.tick({scheduled:true}).catch(()=>{});
+  }
+  if (accounts.sender && vault.get('mail:'+accounts.sender)?.password)
+    mailbox.waiting.tick(settings(),{scheduled:true})?.catch(()=>{});
+}
+setInterval(pollMail,mailPollMs).unref();
 function refreshGreeting() {
   const pending=receiveBoxes().some(box=>box.workspace.list('threads').some(needsReply));
   readGreeting(pending,settings());
@@ -601,11 +636,9 @@ function refreshGreeting() {
 }
 setInterval(()=>{
   if (switching || resetting || importsPaused) return;
-  if (accounts.sender) mailbox.waiting.tick(settings())?.catch(()=>{});
   for (const box of workBoxes()) if (box.account) box.todoAnalysis.tick();
 },30000).unref();
 const server=app.listen(port,'127.0.0.1',()=>{
-  recoverInterruptedSends(store.db);
   recoverDraftTransfers(store.db);
   // Refresh a CLI connection on restart only after this workspace has requested its models.
   const providers=['claude','gemini'].filter(p => store.get('meta','ai-models-'+p));
@@ -613,7 +646,7 @@ const server=app.listen(port,'127.0.0.1',()=>{
     .then(models=>store.put('meta',{id:'ai-models-'+provider,models})).catch(()=>{}).finally(emit)]));
   Promise.resolve(checks[taskConfig(settings(),'other').provider]).then(refreshGreeting);
   console.log(`MMS ready at http://127.0.0.1:${port}`);
-  Promise.resolve(checks[taskConfig(settings(),'classification').provider]).then(()=>Promise.allSettled(receiveBoxes().map(b=>b.sync.tick()))).catch(()=>{});
+  pollMail();
 });
 let shuttingDown=false;
 async function shutdown(){if(shuttingDown)return;shuttingDown=true;server.close();for(const response of events)response.end();await webmail.close();store.db.close();process.exit(0);}

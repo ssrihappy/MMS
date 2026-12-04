@@ -126,6 +126,8 @@
 .sent-selection {display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-height:45px;padding:6px 22px;border-bottom:1px solid var(--line);color:#64738b;font-size:12px}
 .sent-selection label {display:inline-flex;gap:8px;align-items:center}
 .waiting-list .sent-row {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start}
+.sent-row:not(:has(.sent-check)) {grid-template-columns:minmax(0,1fr) auto}
+.sent-row:not(:has(.sent-check)) .sent-detail {grid-column:1/-1}
 .sent-check {margin:26px 0 0 22px;accent-color:var(--blue)}
 .sent-row .mail-main {padding-left:12px}
 .sent-row .sender-line b {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

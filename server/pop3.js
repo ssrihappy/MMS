@@ -131,10 +131,23 @@ function deliveryDate(mail) {
 export async function importMailbox(box, store, account, limit, now=Date.now()) {
   const history=initializeMailHistory(store,now);
   const all=(await box.list()).map(item=>({...item,id:threadId(account,item.uid)}));
-  if (history.inboxSince!=null && !history.snapshotTaken) {
+  const protocol=box.source || 'pop3';
+  if (!history.messageIdsIndexed) {
+    store.transaction(()=>{
+      const sources=new Set();
+      for (const thread of store.list('threads')) {
+        sources.add(thread.source);
+        if (thread.messageId) store.put('pop3-seen',{id:'message:'+thread.messageId,source:thread.source});
+      }
+      history.snapshots=history.snapshotTaken?Object.fromEntries([...sources].map(source=>[source,true])):{};
+      history.messageIdsIndexed=true;
+      store.put('meta',history);
+    });
+  }
+  if (history.inboxSince!=null && !history.snapshots?.[protocol]) {
     store.transaction(()=>{
       for (const {id} of all) store.put('pop3-initial',{id});
-      store.put('meta',{...history,snapshotTaken:true});
+      store.put('meta',{...history,snapshots:{...history.snapshots,[protocol]:true}});
     });
   }
   const known=new Set(store.ids('pop3-seen'));
@@ -148,7 +161,7 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
       const header=await box.headers(number);
       if (!header) source=await box.read(number);
       mail=await parseOriginal(header || source);
-      if (box.source==='imap' && mail.messageId) identity='message:'+mail.messageId;
+      if (mail.messageId) identity='message:'+mail.messageId;
       const stamp=deliveryDate(mail)?.getTime();
       if ((identity && store.get('pop3-seen',identity)) || (initial.has(id) && (!Number.isFinite(stamp) || stamp<history.inboxSince))) {
         store.transaction(()=>{store.put('pop3-seen',{id});store.remove('pop3-initial',id);});
@@ -156,6 +169,11 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
       }
     }
     if (!source) {source=await box.read(number);mail=await parseOriginal(source);}
+    identity=mail.messageId?'message:'+mail.messageId:null;
+    if (identity && store.get('pop3-seen',identity)) {
+      store.transaction(()=>{store.put('pop3-seen',{id});store.remove('pop3-initial',id);});
+      continue;
+    }
     const headers = mail.headers, body = mail.text || '';
     const from = headers.get('from')?.value?.[0] || {};
     const addresses = field => (headers.get(field)?.value || []).flatMap(value => value.group || [value])
