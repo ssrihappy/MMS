@@ -44,7 +44,6 @@ Section "MMS"
   CreateDirectory "$SMPROGRAMS\MMS"
   CreateShortcut "$SMPROGRAMS\MMS\MMS 시작.lnk" "${POWERSHELL}" '-NoProfile -ExecutionPolicy Bypass -File "${CONTROL}" -Action Start -OpenBrowser' "$INSTDIR\Uninstall.exe" 0 SW_SHOWMINIMIZED
   CreateShortcut "$SMPROGRAMS\MMS\MMS 종료.lnk" "${POWERSHELL}" '-NoProfile -ExecutionPolicy Bypass -File "${CONTROL}" -Action Stop' "$INSTDIR\Uninstall.exe" 0 SW_SHOWMINIMIZED
-  CreateShortcut "$SMPROGRAMS\MMS\MMS 웹메일 연결.lnk" "$INSTDIR\app\runtime\node.exe" '"$INSTDIR\app\bin\mms.mjs" webmail'
   WriteRegStr HKCU "${REGKEY}" "DisplayName" "MMS · My Mail Secretary"
   WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
@@ -64,7 +63,6 @@ Section "Uninstall"
   !include "${DELETE_FILES}"
   Delete "$SMPROGRAMS\MMS\MMS 시작.lnk"
   Delete "$SMPROGRAMS\MMS\MMS 종료.lnk"
-  Delete "$SMPROGRAMS\MMS\MMS 웹메일 연결.lnk"
   RMDir "$SMPROGRAMS\MMS"
   DeleteRegKey HKCU "${REGKEY}"
   Delete "$INSTDIR\Uninstall.exe"

@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { mailUrl } from './settings.js';
-import {parseOriginal} from './pop3.js';
 
 // Mailplug renders mail through an internal JSON API and a table with build-hashed CSS classes,
 // so DOM selectors alone cannot confirm or read messages reliably. When the logged-in page has
@@ -12,12 +11,10 @@ import {parseOriginal} from './pop3.js';
 // cookies only; MMS never asks for the Mailplug password). Otherwise the configured selectors
 // remain the fallback path.
 
-export function createBrowserMail(directory, { launcher = chromium, desktopAccount = '' } = {}) {
+export function createBrowserMail(directory, { launcher = chromium } = {}) {
   let context = null, page = null, busy = false, status = 'closed', lastError = null, lastMethod = null;
   let mode = null, autoSyncEnabled = true;
-  const profileDirectory = desktopAccount
-    ? resolve(directory,'mail-browsers',createHash('sha256').update(desktopAccount).digest('hex'))
-    : resolve(directory,'mail-browser');
+  const profileDirectory = resolve(directory, 'mail-browser');
   const hasProfile = () => ['Default/Network/Cookies', 'Default/Cookies'].some(path => existsSync(resolve(profileDirectory, path)));
   const ensureIdle = () => { if (busy) throw Error('브라우저 메일 작업이 진행 중입니다.'); };
   const loginRequired = () => {
@@ -39,10 +36,8 @@ export function createBrowserMail(directory, { launcher = chromium, desktopAccou
       try {
         const opened = await launcher.launchPersistentContext(profileDirectory, {
           channel: 'chrome', headless, viewport: headless ? { width: 1280, height: 900 } : null, acceptDownloads: false,
-          ...(desktopAccount ? {chromiumSandbox:true} : {
-            chromiumSandbox: false, ignoreDefaultArgs: ['--enable-automation'],
-            args: ['--no-first-run', '--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled', '--restore-last-session'],
-          }),
+          chromiumSandbox: false, ignoreDefaultArgs: ['--enable-automation'],
+          args: ['--no-first-run', '--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled', '--restore-last-session'],
           ignoreHTTPSErrors: false,
         });
         context = opened; mode = headless ? 'background' : 'login';
@@ -107,11 +102,9 @@ export function createBrowserMail(directory, { launcher = chromium, desktopAccou
     if (!probe.ok) throw Error('Mailplug 로그인 후 다시 시도해 주세요.');
     return probe;
   }
-  async function apiMessages(probe, limit, offset=0, search='') {
-    const list = await apiFetch(async ({ base, mailbox, limit, offset, search }) => { try {
-      const query=new URLSearchParams({limit:String(limit),offset:String(offset)});
-      if(search) query.set('search',search);
-      const resp = await fetch(base + '/api/v2/mail/mailboxes/' + mailbox + '/messages?' + query, { credentials: 'include', signal: AbortSignal.timeout(20000) });
+  async function apiMessages(probe, limit, offset=0) {
+    const list = await apiFetch(async ({ base, mailbox, limit, offset }) => { try {
+      const resp = await fetch(base + '/api/v2/mail/mailboxes/' + mailbox + '/messages?limit=' + limit + '&offset=' + offset, { credentials: 'include', signal: AbortSignal.timeout(20000) });
       if (!resp.ok) return { ok: false, why: 'list_' + resp.status };
       const data = await resp.json();
       const items = (data.value || []).slice(0, limit).map(v => ({ id: v.messageId,
@@ -120,7 +113,7 @@ export function createBrowserMail(directory, { launcher = chromium, desktopAccou
         email: (v.fromRecipient && v.fromRecipient.emailAddress) || '', date: v.receivedDateTime || '', sentAt:v.sentDateTime || v.receivedDateTime || '',
         recipients:[...(v.toRecipients||[]),...(v.ccRecipients||[])].map(p=>p.emailAddress).filter(Boolean) })).filter(v => Number.isInteger(v.id));
       return { ok: true, items, total: Number.isFinite(data.total) ? data.total : items.length };
-    } catch (error) { return { ok: false, why: String(error).slice(0, 160) }; } }, { base: probe.base, mailbox: probe.mailbox, limit, offset, search });
+    } catch (error) { return { ok: false, why: String(error).slice(0, 160) }; } }, { base: probe.base, mailbox: probe.mailbox, limit, offset });
     return list || { ok: false, why: 'evaluate_failed' };
   }
   async function apiBodies(probe, ids) {
@@ -137,89 +130,6 @@ export function createBrowserMail(directory, { launcher = chromium, desktopAccou
       } catch (error) { out.push({ id, error: '메일 본문을 읽지 못했습니다. ' + String(error).slice(0, 120) }); } }
       return out; }, { base: probe.base, mailbox: probe.mailbox, ids });
     return bodies || [{ error: '본문 요청에 실패했습니다.' }];
-  }
-
-  async function authenticated(probe,account) {
-    if(!probe?.ok) throw loginRequired();
-    const profile=await apiFetch(async base=>{
-      const r=await fetch(base+'/api/v2/mail/me/profile',{credentials:'include',signal:AbortSignal.timeout(15000)});
-      if(!r.ok) return null;
-      const p=await r.json();return {email:p.emailAddress,name:p.displayName};
-    },probe.base);
-    if(profile?.email?.toLowerCase()!==account) throw loginRequired();
-    return profile;
-  }
-
-  // This path runs inside the operator's dedicated Chrome profile on their PC.
-  async function desktopWork(settings,{action,input={}}) {
-    const probe=await apiProbe(settings),profile=await authenticated(probe,desktopAccount);
-    const box={...probe,mailbox:input.folder==='sent'?probe.sentMailbox:probe.mailbox};
-    if (!Number.isSafeInteger(box.mailbox)) throw Error('웹메일에서 메일함을 찾지 못했습니다.');
-    if (action==='list') {
-      if(!Number.isSafeInteger(input.offset) || input.offset<0) throw Error('잘못된 목록 위치입니다.');
-      const list=await apiMessages(box,100,input.offset);
-      if(!list.ok) throw Error('웹메일 목록을 읽지 못했습니다.');
-      return {items:list.items.map(({id,messageId,date,sentAt})=>({id,messageId,date,sentAt})),total:list.total};
-    }
-    const numeric=id=>Number.isSafeInteger(id) && id>0;
-    if (action==='read') {
-      if(!numeric(input.id)) throw Error('메일 번호를 확인해 주세요.');
-      const result=await apiFetch(async ({base,mailbox,id})=>{
-        const r=await fetch(base+'/api/v2/mail/mailboxes/'+mailbox+'/messages/'+id+'/eml',{credentials:'include',signal:AbortSignal.timeout(30000)});
-        if(!r.ok || !r.body) return {};
-        const max=12*1024*1024, reader=r.body.getReader(),chunks=[];let size=0;
-        for (;;) {
-          const {done,value}=await reader.read();if(done)break;
-          size+=value.length;if(size>max){await reader.cancel();return {tooLarge:true};}
-          for(let i=0;i<value.length;i+=16384)chunks.push(String.fromCharCode(...value.subarray(i,i+16384)));
-        }
-        return {raw:btoa(chunks.join(''))};
-      },{base:box.base,mailbox:box.mailbox,id:input.id});
-      if(!result?.raw) throw Error(result?.tooLarge?'원본 메일이 12 MB를 초과합니다.':'웹메일 원본을 읽을 수 없습니다.');
-      return result;
-    }
-    if (!['send','save'].includes(action)) throw Error('지원하지 않는 웹메일 요청입니다.');
-    const {to,subject,body,parent}=input;
-    if (typeof to!=='string' || (action==='send' || to) && !/^[^\s@,;<>\r\n]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to) ||
-        typeof subject!=='string' || !subject.trim() || /[\r\n\0]/.test(subject) || typeof body!=='string' || !body.trim()) throw Error('초안을 확인해 주세요.');
-    let parentId;
-    async function sameOriginal(id,knownId) {
-      if(!parent.messageId)return false;
-      if(knownId)return knownId===parent.messageId;
-      const raw=await desktopWork(settings,{action:'read',input:{folder:'inbox',id}});
-      return (await parseOriginal(Buffer.from(raw.raw,'base64'))).messageId===parent.messageId;
-    }
-    if(parent) {
-      // POP3/IMAP and webmail use different mailbox IDs. Only reply after an exact match.
-      if (numeric(parent.id)) {
-        const [detail]=await apiBodies(probe,[parent.id]);
-        if(detail && !detail.error && (parent.messageId?await sameOriginal(parent.id,detail.messageId):detail.subject===parent.subject)) parentId=parent.id;
-      } else if(parent.messageId && parent.subject) {
-        for(let offset=0;!parentId;) {
-          const list=await apiMessages(probe,100,offset,parent.subject);
-          if(!list.ok) break;
-          for(const item of list.items) if(item.subject===parent.subject && await sameOriginal(item.id,item.messageId)){parentId=item.id;break;}
-          offset+=list.items.length;
-          if(!list.items.length || offset>=list.total) break;
-        }
-      }
-      if(!parentId) throw Error('같은 계정에서 회신할 원본을 찾을 수 없습니다. 웹메일에서 원본을 열어 답장해 주세요.');
-    }
-    const html=body.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\r\n?|\n/g,'<br>');
-    const payload={sender:{emailAddress:desktopAccount,displayName:profile.name || desktopAccount},subject,body:html,
-      toRecipients:to?[{emailAddress:to,displayName:''}]:[],ccRecipients:[],bccRecipients:[],sendMailSaveMode:'save',
-      isMultiSend:false,scheduleSend:{type:'unit',value:'0'},reservedTime:0,gradeMode:'normal',
-      transferMode:action==='save'?'save':parentId?'reply':'send',...(parentId?{referredMessageType:'reply',referredMessageId:parentId}:{})};
-    const receipt=await apiFetch(async ({base,payload})=>{
-      const r=await fetch(base+'/api/v2/mail/sendMail',{method:'POST',credentials:'include',signal:AbortSignal.timeout(30000),
-        headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      if(!r.ok)return {status:r.status};
-      const data=await r.json(); return {id:data.messageId};
-    },{base:probe.base,payload});
-    if(receipt?.status===401 || receipt?.status===403)throw loginRequired();
-    if(receipt?.status>=400 && receipt.status<500 && receipt.status!==408)throw Error('웹메일에서 요청을 거절했습니다.');
-    if(!numeric(receipt?.id))throw Object.assign(Error('웹메일에서 접수 결과를 확인할 수 없습니다.'),{code:'web_unknown'});
-    return {id:receipt.id};
   }
 
   async function inspect(settings) {
@@ -255,15 +165,6 @@ export function createBrowserMail(directory, { launcher = chromium, desktopAccou
 
   return {
     status() { return { status, connected: status === 'ready', open: mode === 'login' && !!page && !page.isClosed(), background: mode === 'background', sessionAvailable: autoSyncEnabled && (!!context || hasProfile()), busy, method: lastMethod, error: lastError }; },
-    async loginDesktop(settings) {
-      if (!desktopAccount) throw Error('PC 웹메일 계정이 필요합니다.');
-      const profile=await authenticated(await interactiveMailbox(settings),desktopAccount);
-      return profile.email.toLowerCase();
-    },
-    async desktopWork(settings,job) {
-      if (!desktopAccount) throw Error('PC 웹메일 계정이 필요합니다.');
-      return desktopWork(settings,job);
-    },
     async open(settings) {
       ensureIdle(); busy = true;
       try {

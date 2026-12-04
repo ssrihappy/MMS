@@ -7,19 +7,17 @@ MMS는 메일에서 회신할 내용과 할 일을 찾아 브리핑으로 보여
 Node.js 24.2 이상과 npm이 있는 Linux PC 또는 LXC에서 실행합니다. 설치할 때는 GitHub 릴리스의 패키지 주소를 사용합니다.
 
 ```sh
-npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.2/mms-mail-secretary-0.1.2.tgz
+npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.1/mms-mail-secretary-0.1.1.tgz
 mms start
 ```
 
 다음부터는 `mms start`만 실행합니다. 같은 PC에서는 브라우저로 `http://127.0.0.1:4317`을 엽니다. LXC에 설치했다면 접속할 PC에서 아래의 SSH 터널을 먼저 엽니다. 새 LXC에 Node.js와 npm을 준비하는 방법과 전역 설치 권한 오류(`EACCES`) 해결 방법은 [npm 설치 안내](docs/INSTALL.md#npm으로-설치하고-실행하기)에서 확인할 수 있습니다.
 
-Mailplug에서 IMAP·POP3 인증을 사용할 수 없으면 PC에서 `mms webmail`을 실행해 웹 로그인으로 수신·발신·회신을 연결할 수 있습니다. [PC 연결 및 SSH 터널 설정](docs/INSTALL.md#mailplug-웹메일-연결-프로그램-실행하기) · [웹메일 사용법](docs/USAGE.md#imap-인증-실패-후-웹메일-사용하기)
-
 ## 환경별 설치
 
 | 환경 | 시작 방법 |
 | --- | --- |
-| Windows x64 | 릴리스의 `MMS-Setup-0.1.2-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
+| Windows x64 | 릴리스의 `MMS-Setup-0.1.1-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
 | Debian·Ubuntu LXC | 아래의 서비스 설치 명령으로 Node.js와 MMS를 함께 설치하면 컨테이너를 시작할 때마다 MMS가 실행됩니다. |
 | 일반 Linux | 위의 `npm install -g` 명령으로 설치하고 `mms start`로 실행합니다. |
 | 소스에서 실행 | Node.js 24.2 이상에서 `npm ci`, `npm run build`, `npm start`를 차례로 실행합니다. |
@@ -38,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/main/packaging/linux/
 sh /root/install-mms-lxc.sh
 ```
 
-설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.1.2 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
+설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.1.1 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
 
 **접속할 PC**의 PowerShell 또는 터미널에서 `USER`와 `LXC_IP`를 컨테이너의 SSH 로그인 계정과 IP 주소로 바꿔 실행합니다.
 

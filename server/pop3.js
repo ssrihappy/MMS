@@ -142,33 +142,20 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
   const pending=all.filter(item=>!known.has(item.id));
   let added = 0;
   const batch=pending.slice(0,limit);
-  const web=box.source==='webmail';
-  const byMessage=new Map(store.list('threads').filter(t=>t.messageId).map(t=>[t.messageId,t]));
-  for (const { number, id, sourceUrl, webId } of batch) {
-    let source,mail;
-    if (initial.has(id) || box.source==='imap' || web) {
+  for (const { number, id } of batch) {
+    let source,mail,identity;
+    if (initial.has(id) || box.source==='imap') {
       const header=await box.headers(number);
       if (!header) source=await box.read(number);
       mail=await parseOriginal(header || source);
+      if (box.source==='imap' && mail.messageId) identity='message:'+mail.messageId;
       const stamp=deliveryDate(mail)?.getTime();
-      if (box.source!=='eml' && initial.has(id) && (!Number.isFinite(stamp) || stamp<history.inboxSince)) {
+      if ((identity && store.get('pop3-seen',identity)) || (initial.has(id) && (!Number.isFinite(stamp) || stamp<history.inboxSince))) {
         store.transaction(()=>{store.put('pop3-seen',{id});store.remove('pop3-initial',id);});
         continue;
       }
     }
     if (!source) {source=await box.read(number);mail=await parseOriginal(source);}
-    const identity=mail.messageId && 'message:'+mail.messageId;
-    const existing=byMessage.get(mail.messageId);
-    const seen=identity && store.get('pop3-seen',identity);
-    if ((web || ['imap','eml'].includes(box.source) || existing?.webId || existing?.source==='eml' || seen?.web) && (seen || existing)) {
-      store.transaction(()=>{
-        if(web && existing) store.put('threads',{...existing,sourceUrl,webId});
-        store.put('pop3-seen',{id});
-        store.put('pop3-seen',{id:identity,web:web || !!seen?.web});
-        store.remove('pop3-initial',id);
-      });
-      continue;
-    }
     const headers = mail.headers, body = mail.text || '';
     const from = headers.get('from')?.value?.[0] || {};
     const addresses = field => (headers.get(field)?.value || []).flatMap(value => value.group || [value])
@@ -183,16 +170,14 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
       category: quote ? '회신 필요' : '참고', classificationPending:true, priority: 'P3', role: includesAccount('to') ? 'To' : includesAccount('cc') ? 'CC' : '미확인',
       state: 'open', tag: '받은메일', receivedAt: date.toISOString(), time: date.toLocaleString('ko-KR'),
       source: box.source || 'pop3', recipients, importedAt: new Date().toISOString(), analysis: '본문 규칙 분류', messageId: headers.get('message-id') || null,
-      ...(web?{sourceUrl,webId}:{}),replyAddress:mail.replyTo?.value?.[0]?.address,
       replyToIds:[mail.inReplyTo,...[mail.references || []].flat()].filter(Boolean),attachments: attachmentsOf(mail) };
     store.transaction(() => {
       store.putOriginal(id, source);
       store.put('threads', thread);
       store.put('pop3-seen',{id});
-      if (identity) store.put('pop3-seen',{id:identity,web});
+      if (identity) store.put('pop3-seen',{id:identity});
       if (initial.has(id)) store.remove('pop3-initial',id);
     });
-    if (identity) byMessage.set(mail.messageId,thread);
     added++;
   }
   return { added, scanned: all.length, remaining: pending.length - batch.length };

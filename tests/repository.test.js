@@ -38,7 +38,6 @@ test('briefing and repository open original mail and download its attachments, i
     const page = await browser.newPage();
     page.context().setDefaultTimeout(15000);
     await page.goto(base);
-    await page.locator('.sidebar nav button').first().waitFor();
     assert.deepEqual(await page.locator('.sidebar nav button').evaluateAll(buttons=>buttons.map(b=>b.ariaLabel)),
       ['오늘의 브리핑','할 일','캘린더','초안 작성','회신대기','리포지토리','메모장']);
     await page.getByRole('link',{name:'MMS 홈'}).click();

@@ -163,11 +163,7 @@ test('checklist periods, delayed completion, profile editing and account passwor
       await page.getByRole('button',{name:'등록 및 연결'}).click();
       assert.equal((await posted).ok(),ok);
       if(ok)await page.getByRole('dialog').waitFor({state:'detached'});
-      else {
-        const web=page.getByRole('dialog',{name:'웹메일 연결'});
-        await web.getByRole('status').filter({hasText:'로그인에 실패'}).waitFor();
-        assert.ok(await web.getByRole('button',{name:'PC 연결 코드 발급'}).isVisible());
-      }
+      else await page.getByRole('dialog').getByRole('alert').waitFor();
     };
     const account='test@example.test', other='other@example.test';
     await login(account,'fixture-'+account,true);
@@ -190,7 +186,7 @@ test('checklist periods, delayed completion, profile editing and account passwor
     await page.getByRole('dialog').waitFor({state:'detached'});
     await login(other,'invalid',false);
     assert.equal((await state()).mailAccount,account);
-    await page.getByRole('dialog',{name:'웹메일 연결'}).getByRole('button',{name:'닫기',exact:true}).click();
+    await page.getByRole('button',{name:'취소',exact:true}).click();
     await login(other,'fixture-'+other,true);
     assert.equal((await state()).sendAccount,account);
     await page.getByRole('checkbox',{name:other+' 발신',exact:true}).click();

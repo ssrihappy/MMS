@@ -45,12 +45,6 @@ try {
   await page.getByRole('button',{name:'수신 계정 설정'}).click();
   const mail=page.locator('section').filter({has:page.getByRole('heading',{name:'메일 계정',exact:true})}).last();
   await shot(mail,'mail-settings');
-  await mail.getByLabel('메일 계정 주소').fill('mailbox@example.test');
-  await mail.getByRole('button',{name:'웹메일로 계정 연결'}).click();
-  const web=page.getByRole('dialog',{name:'웹메일 연결'});
-  await shot(web,'webmail-login');
-  await web.getByRole('button',{name:'닫기'}).click();
-  await mail.getByLabel('메일 계정 주소').fill('');
   const ai=page.locator('section').filter({has:page.getByRole('heading',{name:'AI 모델 설정'})}).last();
   await shot(ai,'ai-settings');
   await ai.getByRole('button',{name:'OpenAI 연결 설정'}).click();

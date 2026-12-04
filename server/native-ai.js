@@ -2,13 +2,11 @@ import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { nativeExecutable as executable, terminalGuide } from './native-login.js';
-import { createWebLogin } from './web-login.js';
 export { isNativeAI } from './native-login.js';
 
 export function createNativeAI(directory) {
   const cwd = resolve(directory,'ai-work');
   mkdirSync(cwd,{recursive:true});
-  const webLogin = createWebLogin(cwd);
   const status = Object.fromEntries(['claude','gemini'].map(p=>[p,{installed:!!executable(p),connected:false,desktopLogin:process.platform==='win32'}]));
   function run(file,args,{input='',timeout=15000,env}={}) {
     return new Promise((resolve,reject)=>{
@@ -47,9 +45,8 @@ export function createNativeAI(directory) {
     const file=executable(provider);
     if (!['auto','terminal'].includes(mode)) throw Error('로그인 방식을 확인해 주세요.');
     status[provider].installed=!!file;
-    if (mode==='terminal') return terminalGuide(provider,directory);
+    if (process.platform!=='win32' || mode==='terminal') return terminalGuide(provider,directory);
     if(!file)throw Error('설치 안내에서 공식 CLI를 설치한 뒤 다시 시도해 주세요.');
-    if (process.platform!=='win32') return webLogin.start(provider,file);
     const args=provider==='claude'?" -ArgumentList 'auth','login','--claudeai'":'';
     await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',
       "$ErrorActionPreference='Stop'; Start-Process -WindowStyle Normal -FilePath $env:MMS_SIGNIN_PROGRAM -WorkingDirectory $env:MMS_SIGNIN_DIRECTORY"+args],
@@ -80,5 +77,5 @@ export function createNativeAI(directory) {
     if(!output)throw Error('AI 응답이 비어 있습니다.');
     return output;
   }
-  return {status,check,login,text,webLogin};
+  return {status,check,login,text};
 }

@@ -21,8 +21,7 @@ export function mailAccounts(store) {
   function update(email,provider,input) {
     roles(input);validate(provider,email);
     const existing=get(email);
-    const row={email,provider,receive:input.receive ?? existing?.receive ?? true,access:input.access ?? existing?.access ?? 'password'};
-    if (!['password','web','manual'].includes(row.access)) throw Error('메일 연결 방식을 확인해 주세요.');
+    const row={email,provider,receive:input.receive ?? existing?.receive ?? true};
     const send=input.send ?? (existing?state.sender===email:state.accounts.length===0);
     save(existing?state.accounts.map(a=>a.email===email?row:a):[...state.accounts,row],send?email:state.sender===email?'':state.sender);
   }

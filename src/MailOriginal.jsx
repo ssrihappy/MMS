@@ -58,7 +58,7 @@ export default function MailOriginal({thread, api}) {
 
   const mail = needsOriginal && restored ? restored : thread;
   async function openWebmail(event) {
-    if (thread.source !== 'pop3' || thread.sourceUrl || ['web','manual'].includes(thread.mailAccess) || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (thread.source !== 'pop3' || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     if (opening) return;
     setOpening(true);
