@@ -7,7 +7,7 @@ MMS는 메일에서 회신할 내용과 할 일을 찾아 브리핑으로 보여
 Node.js 24.2 이상과 npm이 있는 Linux PC 또는 LXC에서 실행합니다. 설치할 때는 GitHub 릴리스의 패키지 주소를 사용합니다.
 
 ```sh
-npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.1/mms-mail-secretary-0.1.1.tgz
+npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.3/mms-mail-secretary-0.1.3.tgz
 mms start
 ```
 
@@ -17,7 +17,7 @@ mms start
 
 | 환경 | 시작 방법 |
 | --- | --- |
-| Windows x64 | 릴리스의 `MMS-Setup-0.1.1-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
+| Windows x64 | 릴리스의 `MMS-Setup-0.1.3-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
 | Debian·Ubuntu LXC | 아래의 서비스 설치 명령으로 Node.js와 MMS를 함께 설치하면 컨테이너를 시작할 때마다 MMS가 실행됩니다. |
 | 일반 Linux | 위의 `npm install -g` 명령으로 설치하고 `mms start`로 실행합니다. |
 | 소스에서 실행 | Node.js 24.2 이상에서 `npm ci`, `npm run build`, `npm start`를 차례로 실행합니다. |
@@ -32,11 +32,11 @@ Debian 12·13 또는 Ubuntu 22.04·24.04 기반의 systemd 컨테이너(x86-64, 
 
 ```sh
 apt-get update && apt-get install -y ca-certificates curl xz-utils libstdc++6 &&
-curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/main/packaging/linux/install-lxc.sh -o /root/install-mms-lxc.sh &&
+curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/v0.1.3/packaging/linux/install-lxc.sh -o /root/install-mms-lxc.sh &&
 sh /root/install-mms-lxc.sh
 ```
 
-설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.1.1 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
+설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.1.3 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
 
 **접속할 PC**의 PowerShell 또는 터미널에서 `USER`와 `LXC_IP`를 컨테이너의 SSH 로그인 계정과 IP 주소로 바꿔 실행합니다.
 
@@ -59,7 +59,8 @@ Claude와 Gemini(Antigravity)는 서버의 MMS 실행 계정에서 로그인합�
 - Mailplug, Gmail, 네이버 메일의 수신 계정과 발신 계정을 선택합니다.
 - 오늘의 브리핑에서 회신할 메일을 보고 할 일, 일정, 초안으로 이어서 작업합니다.
 - 받은 메일 상세에서 **한국어로 번역**을 누르면 제목과 본문을 한국어로 읽고 원문으로 돌아갈 수 있습니다.
-- 회신 대기 목록에서 보낸 메일을 확인하고 리포지토리에 메일 원문을 보관합니다.
+- Mailplug 받은메일함은 POP3(995) 또는 IMAP(993), 보낸메일함은 IMAP으로 30초마다 조회합니다. 앱 비밀번호는 **설정 및 연결 → 메일 계정 → 재인증**에서 입력합니다.
+- **초안 작성 → 임시저장으로 전달 → 웹메일에서 보내기**로 새 메일과 회신을 발송합니다. **보낸메일함 → 전체**에서 실제 발송 내역을 확인합니다. [메일 설정과 발송 방법](docs/USAGE.md#mailplug-수신과-보낸메일함-동기화)
 - 메모장에 Markdown을 작성하고 변경 전 버전을 불러옵니다.
 - AI를 연결하면 분류, 작성·번역, 기타 업무에 사용할 모델을 각각 지정할 수 있습니다.
 
@@ -78,5 +79,5 @@ npm run release:cli
 powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -MakeNSIS 'C:\Program Files (x86)\NSIS\makensis.exe'
 ```
 
-패키징 스크립트는 새 임시 폴더에서 화면을 빌드하고 잠금 파일로 런타임 의존성을 설치합니다. 운영 중인 데이터 폴더는 배포에 사용하지 않습니다. Windows 설치본은 사용자별 DPAPI로 자격증명을 보호합니다. Linux에서는 메일 앱 비밀번호와 OAuth 토큰을 메모리에 보관하므로 서버를 재시작한 후 다시 인증합니다.
+패키징 스크립트는 새 임시 폴더에서 화면을 빌드하고 잠금 파일로 런타임 의존성을 설치합니다. 운영 중인 데이터 폴더는 배포에 사용하지 않습니다. Windows 설치본은 사용자별 DPAPI로 자격증명을 보호합니다. Linux에서는 메일 앱 비밀번호를 설치별 키로 암호화해 보관합니다. ChatGPT는 서버를 재시작한 후 다시 인증합니다.
 

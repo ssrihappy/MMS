@@ -25,13 +25,4 @@ ImapFlow.prototype.append=async function(path,content,flags){
   assert.equal(this.host,'imap.naver.com');assert.equal(path,'Drafts');assert.deepEqual(flags,['\\Draft']);
   assert.ok(content.toString().includes('From: mms.fixture+send@naver.com'));return {uid:1};
 };
-const create=nodemailer.createTransport.bind(nodemailer);
-nodemailer.createTransport=options=>{
-  if (options.streamTransport) return create(options);
-  assert.equal(options.host,'smtp.naver.com');assert.equal(options.auth.user,'mms.fixture+send');
-  assert.equal(options.port,587);assert.equal(options.requireTLS,true);
-  return {verify:async()=>true,close(){},async sendMail(mail){
-    assert.equal(mail.envelope.from,'mms.fixture+send@naver.com');assert.equal(mail.to.address,'person@example.test');
-    return {messageId:'<fixture@example.test>'};
-  }};
-};
+nodemailer.createTransport=()=>assert.fail('Unexpected SMTP transport');

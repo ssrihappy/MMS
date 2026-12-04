@@ -3,6 +3,7 @@ const uncertain='웹메일 임시보관함에서 저장 결과를 확인해 주�
 
 export function recoverDraftTransfers(db) {
   const update=db.prepare("UPDATE work.records SET value=json_set(value,'$.status',?,'$.sendError',?) WHERE kind LIKE 'pop3/%/drafts' AND json_extract(value,'$.status')=?");
+  update.run('send_unknown','이전 버전에서 발송 결과를 확인하지 못했습니다. 웹메일의 보낸메일함을 확인하세요.','sending');
   update.run('local',null,'preparing_transfer');
   update.run('save_unknown',uncertain,'saving_remote');
 }

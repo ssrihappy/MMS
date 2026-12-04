@@ -70,7 +70,7 @@ test('HTTP workflow persists todos, note versions and drafts; rejects unsafe req
  assert.ok(draft.body.endsWith('감사합니다.\n\n'+initial.settings.name+' 드림'));
  assert.equal(draft.demo,true);assert.match(draft.body,/일정 확인/);assert.equal((await request('/drafts/'+draft.id+'/save','POST')).status,400);
  const guestSend=await request('/drafts/'+draft.id+'/send','POST',{...draft,from:'other@example.test'});
- assert.equal(guestSend.status,400);assert.match(guestSend.body.error,/발신 계정/);
+ assert.equal(guestSend.status,410);assert.match(guestSend.body.error,/웹메일/);
  assert.equal((await request('/threads/missing','PATCH',{state:'done'})).status,404);
  assert.equal((await request('/mail/sync','POST')).status,400);
  const rejected=await fetch(`http://127.0.0.1:${port}/api/settings`,{method:'PUT',headers:{Origin:'https://untrusted.example','Content-Type':'application/json'},body:'{}'});assert.equal(rejected.status,403);

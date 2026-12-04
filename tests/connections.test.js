@@ -23,7 +23,7 @@ test('settings migrate once, preserve edits and reject external local-server add
     assert.equal(store.get('settings','main').provider, 'strata');
     const settings = parseSettings(store.get('settings','main'), { provider: 'openai', openaiModel: 'account-model' });
     store.put('settings', {...settings,pollMinutes:3}); migrateSettings(store);
-    assert.equal(store.get('settings','main').pollMinutes,5);
+    assert.equal(store.get('settings','main').pollMinutes,0.5);
     assert.equal(store.get('settings','main').model, 'account-model');
     assert.equal(localBaseUrl('http://10.0.0.1:8080/'), 'http://10.0.0.1:8080/v1');
     assert.throws(() => localBaseUrl('https://external.example/v1'));
