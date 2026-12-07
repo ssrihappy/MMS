@@ -32,7 +32,7 @@ test('legacy settings, profiles, credentials and work migrate and reopen in sepa
         assert.equal(store.get('settings','main').name,'migration-private-name');
         assert.equal(store.db.prepare("SELECT count(*) AS n FROM main.records").get().n,0);
         assert.equal(store.db.prepare("SELECT value FROM work.records WHERE kind='notes'").get().value,JSON.stringify({id:'note',body:'saved work'}));
-        if(vault.persistent) {assert.equal(vault.get('strata').token,'migration-private-token');assert.equal(existsSync(legacy),false);}
+        if(process.platform==='win32' && vault.persistent) {assert.equal(vault.get('strata').token,'migration-private-token');assert.equal(existsSync(legacy),false);}
       } finally {store.db.close();}
     }
     for(const name of ['accounts.sqlite','mms.sqlite','workspace.sqlite'])

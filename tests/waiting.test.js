@@ -77,7 +77,7 @@ test('sent mail, successful SMTP records and subsequent replies update the same 
     return JSON.stringify({messages:[{n:1,waiting:messages[0].replies.length===0,summary:'상대방에게 일정 확인을 요청했습니다.',
       due:'2026-12-04',quote:'금요일까지 일정을 알려주세요.'}]});
   }};
-  const waiting=createWaiting({account,workspace,ai,emit(){},collectSent:async(_config,saved)=>({method:'웹메일',messages:saved.some(m=>m.webId==='7')?[]:[sent]})});
+  const waiting=createWaiting({account,workspace,ai,now:()=>Date.UTC(2026,11,4),emit(){},collectSent:async(_config,saved)=>({method:'웹메일',messages:saved.get('sent-seen','webId:7')?[]:[sent]})});
   try {
     await waiting.refresh({});
     assert.equal(waiting.list().length,1);assert.equal(waiting.list()[0].due,'2026-12-04');
@@ -98,7 +98,7 @@ test('sent mail, successful SMTP records and subsequent replies update the same 
     waiting.updateStatus([id],'auto');
     assert.equal(waiting.list().length,1);
     waiting.updateStatus([id],'dismissed');waiting.updateStatus([id],'dismissed');
-    const restored=createWaiting({account,workspace,ai,emit(){},collectSent:async()=>({messages:[sent],method:'웹메일'})});
+    const restored=createWaiting({account,workspace,ai,now:()=>Date.UTC(2026,11,4),emit(){},collectSent:async()=>({messages:[sent],method:'웹메일'})});
     await restored.refresh({});
     assert.equal(restored.list().length,0);
     assert.equal(workspace.get('sent',id).body,sent.body);

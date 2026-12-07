@@ -6,7 +6,7 @@ export const defaults = {
   mailMode: 'pop3', webmailUrl: 'https://gw.mailplug.com/mail/inbox',
   mailSelectors: { frame: '', row: '[data-mail-id], [data-message-id], .mail-list-item', link: 'a[href]', subject: '.subject, .mail-subject, [data-subject]', sender: '.sender, .from, [data-sender]', date: 'time, .date', body: '.mail-body, .mail-content, [data-mail-body]', empty: '.mail-empty, [data-mail-empty]' },
   provider: 'strata', model: '', openaiModel: '', strataModel: '', claudeModel: '', geminiModel: '', strataBaseUrl: 'http://localhost:8080/v1',
-  pollMinutes: mailPollMs / 60_000, syncDays: 30, maxSyncMessages: 30,
+  pollMinutes: mailPollMs / 60_000, syncDays: 14, maxSyncMessages: 30,
 };
 export function migrateSettings(store) {
   const old = store.get('settings', 'main');

@@ -25,7 +25,7 @@
 
 ![AI를 연결하기 전에 동기화한 보낸메일함 전체 목록](images/sent-mailbox.png)
 
-첫 연결은 최근 한 달부터 가져오고 기본 설정에서는 한 번에 최대 30건씩 읽습니다. 동기화한 원문은 MMS에 보관합니다. 메일함을 초기화한 뒤에는 **메일 동기화**를 눌러 자동 수집을 재개합니다.
+첫 연결은 최근 14일치 메일을 가져오고 기본 설정에서는 한 번에 최대 30건씩 읽습니다. 이후에는 계정별로 새로 도착한 수신·발신 메일을 확인합니다. 이전에 분석한 메일은 같은 할 일을 다시 만들지 않습니다. 메일함을 초기화한 뒤에는 **메일 동기화**를 눌러 자동 수집을 재개합니다.
 
 ## 받은 메일을 한국어로 읽기
 
@@ -73,7 +73,7 @@ PC 브라우저로 서버의 MMS를 열고 **설정 및 연결 → AI 모델 설
 
 ![빈 데이터베이스에서 ChatGPT 승인을 시작한 뒤 나타나는 서버 콜백 입력란](images/remote-login.png)
 
-OpenAI는 PC의 `127.0.0.1`로 승인 결과를 돌려줍니다. MMS는 직접 돌아온 콜백과 붙여넣은 주소에 같은 검증을 적용합니다. 로그인 요청은 10분간 유효합니다. Linux에서 MMS를 재시작하면 ChatGPT에 다시 로그인해야 합니다. [OpenAI 콜백 규격](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+OpenAI는 PC의 `127.0.0.1`로 승인 결과를 돌려줍니다. MMS는 직접 돌아온 콜백과 붙여넣은 주소에 같은 검증을 적용합니다. 로그인 요청은 10분간 유효합니다. Linux에서도 로그인 정보를 계정 DB에 암호화해 저장합니다. 0.1.3에서 업데이트한 뒤에는 ChatGPT에 한 번 다시 로그인하세요. [OpenAI 콜백 규격](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
 
 ### Claude와 Gemini(Antigravity)
 

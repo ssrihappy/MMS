@@ -6,13 +6,13 @@ Linux PC와 LXC에서는 npm으로 MMS를 설치할 수 있습니다. 새 Debian
 
 Linux PC의 터미널이나 LXC 콘솔에서 `node --version`과 `npm --version`을 확인합니다. Node.js 24.2 이상과 npm이 필요합니다. [Node.js 다운로드](https://nodejs.org/en/download)
 
-GitHub에 배포한 MMS 0.1.3 패키지를 설치합니다.
+GitHub에 배포한 MMS 0.1.4 패키지를 설치합니다.
 
 ```sh
-npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.3/mms-mail-secretary-0.1.3.tgz
+npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.4/mms-mail-secretary-0.1.4.tgz
 ```
 
-`mms --version`이 `0.1.3`을 출력하면 설치된 것입니다. 서버를 시작합니다.
+`mms --version`이 `0.1.4`을 출력하면 설치된 것입니다. 서버를 시작합니다.
 
 ```sh
 mms start
@@ -48,7 +48,7 @@ nvm install 24
 현재 사용자의 홈 폴더에 설치합니다.
 
 ```sh
-npm install -g --prefix "$HOME/.local" https://github.com/ssrihappy/MMS/releases/download/v0.1.3/mms-mail-secretary-0.1.3.tgz
+npm install -g --prefix "$HOME/.local" https://github.com/ssrihappy/MMS/releases/download/v0.1.4/mms-mail-secretary-0.1.4.tgz
 export PATH="$HOME/.local/bin:$PATH"
 mms start
 ```
@@ -92,7 +92,7 @@ ls -d "$(npm root -g --prefix "$HOME/.local")/mms-mail-secretary"
 예를 들어 Linux에서 프로그램을 `~/apps/mms` 아래에 설치하고 메일과 메모를 `~/mms-data`에 저장하려면 다음 두 줄을 실행합니다.
 
 ```sh
-npm install -g --prefix "$HOME/apps/mms" https://github.com/ssrihappy/MMS/releases/download/v0.1.3/mms-mail-secretary-0.1.3.tgz
+npm install -g --prefix "$HOME/apps/mms" https://github.com/ssrihappy/MMS/releases/download/v0.1.4/mms-mail-secretary-0.1.4.tgz
 "$HOME/apps/mms/bin/mms" start --data-dir "$HOME/mms-data"
 ```
 
@@ -109,7 +109,7 @@ systemctl show mms-lxc.service -p FragmentPath -p ExecStart
 ls -ld /var/lib/mms
 ```
 
-예를 들어 x86-64용 MMS 0.1.3의 프로그램 폴더는 `/opt/mms-lxc/mms-0.1.3-node-24.23.0-x64/app/`입니다. Proxmox 호스트에서 데이터 폴더를 확인하려면 `pct exec 101 -- ls -ld /var/lib/mms`의 `101`을 해당 컨테이너 번호로 바꿔 실행합니다.
+예를 들어 x86-64용 MMS 0.1.4의 프로그램 폴더는 `/opt/mms-lxc/mms-0.1.4-node-24.23.0-x64/app/`입니다. Proxmox 호스트에서 데이터 폴더를 확인하려면 `pct exec 101 -- ls -ld /var/lib/mms`의 `101`을 해당 컨테이너 번호로 바꿔 실행합니다.
 
 Windows EXE로 설치했다면 PowerShell에서 다음 명령으로 설치기가 등록한 폴더를 확인합니다. 프로그램 파일은 그 아래의 `app`에 있습니다.
 
@@ -131,11 +131,11 @@ Proxmox 웹 화면에서 **설치할 컨테이너 → 콘솔**을 열고 `root`�
 
 ```sh
 apt-get update && apt-get install -y ca-certificates curl xz-utils libstdc++6 &&
-curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/v0.1.3/packaging/linux/install-lxc.sh -o /root/install-mms-lxc.sh &&
+curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/v0.1.4/packaging/linux/install-lxc.sh -o /root/install-mms-lxc.sh &&
 sh /root/install-mms-lxc.sh
 ```
 
-설치기는 공식 Node.js 24.23.0과 MMS 0.1.3 릴리스를 내려받아 각각의 SHA-256을 확인합니다. 프로그램은 `/opt/mms-lxc`에 설치하고, `mms-lxc` 전용 사용자로 서비스를 시작합니다. 처음 설치하면 `/var/lib/mms`에 빈 데이터베이스를 만듭니다. 설치가 끝나면 `MMS 0.1.3 is ready at http://127.0.0.1:4317`이 표시됩니다.
+설치기는 공식 Node.js 24.23.0과 MMS 0.1.4 릴리스를 내려받아 각각의 SHA-256을 확인합니다. 프로그램은 `/opt/mms-lxc`에 설치하고, `mms-lxc` 전용 사용자로 서비스를 시작합니다. 처음 설치하면 `/var/lib/mms`에 빈 데이터베이스를 만듭니다. 설치가 끝나면 `MMS 0.1.4 is ready at http://127.0.0.1:4317`이 표시됩니다.
 
 ```sh
 systemctl is-enabled mms-lxc
@@ -216,8 +216,8 @@ Proxmox의 Debian 12 표준 템플릿(`debian-12-standard_12.12-1_amd64`)으로 
 오프라인으로 설치하려면 인터넷이 되는 PC에서 아래 첫 번째 명령으로 패키지를 받은 뒤 설치할 Linux에 복사합니다. 해당 파일이 있는 폴더에서 두 번째 명령부터 실행합니다. 패키지에는 화면과 실행에 필요한 의존성이 포함되어 있습니다.
 
 ```sh
-curl -fLO https://github.com/ssrihappy/MMS/releases/download/v0.1.3/mms-mail-secretary-0.1.3.tgz
-npm install --global --prefix "$HOME/.local" --offline --ignore-scripts --no-audit --no-fund ./mms-mail-secretary-0.1.3.tgz
+curl -fLO https://github.com/ssrihappy/MMS/releases/download/v0.1.4/mms-mail-secretary-0.1.4.tgz
+npm install --global --prefix "$HOME/.local" --offline --ignore-scripts --no-audit --no-fund ./mms-mail-secretary-0.1.4.tgz
 export PATH="$HOME/.local/bin:$PATH"
 mms --version
 mms start
@@ -247,7 +247,7 @@ systemctl --user status mms.service
 
 ## Windows PC에 설치
 
-1. x64 Windows PC에서 `MMS-Setup-0.1.3-windows-x64.exe`를 내려받습니다.
+1. x64 Windows PC에서 `MMS-Setup-0.1.4-windows-x64.exe`를 내려받습니다.
 2. 설치 파일을 실행합니다. 아래 화면에서 **설치**를 누르고 설치를 마칩니다.
 3. 시작 메뉴의 **MMS → MMS 시작**을 선택합니다. 기본 브라우저가 열리고 오늘의 브리핑이 나타납니다.
 4. 다시 접속하려면 `http://127.0.0.1:4317`을 엽니다. 서버를 멈추려면 시작 메뉴의 **MMS 종료**를 선택합니다.

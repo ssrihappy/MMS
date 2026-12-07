@@ -112,8 +112,8 @@ function openMailbox(account) {
     },
   };
   const collectSent=sentCollector({account,webmail:provider==='mailplug'?webmail:null,
-    readImap:(config,ids,messages,persist)=>access.imap(client=>readSentFolder(client,account,config,ids,messages,persist))});
-  const waiting=createWaiting({workspace,account,collectSent,ai,emit,inboxThreads:()=>roles().receive?workspace.list('threads'):[]});
+    readImap:(config,ids,messages,persist)=>access.imap(client=>readSentFolder(client,account,config,ids,messages,persist,workspace))});
+  const waiting=createWaiting({workspace,account,collectSent,ai,emit,inboxThreads:since=>roles().receive?workspace.analysisMail('threads',since):[]});
   const sync=createMailSync({connector,store:workspace,settings:()=>settings(workspace),emit,afterSync(state){
     if (state.error || state.classifying || !roles().receive) return;
     state.classifying=true;
@@ -121,16 +121,21 @@ function openMailbox(account) {
       .then(()=>{state.classificationError=null;},error=>{state.classificationError=error.message;})
       .finally(()=>{state.classifying=false;emit();});
   }});
-  const todoAnalysis=createTodoAnalysis({workspace,account,ai,emit,roles,settings:()=>settings(workspace),async prepare(config){
+  function syncWarning() {
     const issues=[];
-    await sync.tick({join:true}).catch(()=>{});
     if (roles().receive && sync.state.error) issues.push('받은메일함 · '+sync.state.error);
-    if (roles().send) {
-      await waiting.refresh(config,false,true).catch(()=>{});
-      if (waiting.state.sourceError) issues.push('보낸메일함 · '+waiting.state.sourceError);
-    }
+    if (roles().send && waiting.state.sourceError) issues.push('보낸메일함 · '+waiting.state.sourceError);
     return issues.length?'저장된 메일로 분석했습니다. '+issues.join(' / '):null;
+  }
+  const todoAnalysis=createTodoAnalysis({workspace,account,ai,emit,roles,settings:()=>settings(workspace),async prepare(config){
+    await sync.tick({join:true}).catch(()=>{});
+    if (roles().send) await waiting.syncSent(config,false,true);
+    return syncWarning();
   }});
+  function todoStatus() {
+    const state=todoAnalysis.state;
+    return state.warning?{...state,warning:syncWarning()}:state;
+  }
   const pendingOriginals = new Map();
   async function ensureOriginal(thread) {
     if (Array.isArray(thread.attachments)) return;
@@ -143,7 +148,7 @@ function openMailbox(account) {
     }
     await pendingOriginals.get(thread.id);
   }
-  const box={account,provider,workspace,access,sync,todoAnalysis,waiting,ensureOriginal};
+  const box={account,provider,workspace,access,sync,todoAnalysis,todoStatus,waiting,ensureOriginal};
   contexts.set(account,box);
   return box;
 }
@@ -186,7 +191,7 @@ app.get('/api/state',(req,res)=>{
     threads,greeting:readGreeting(threads.filter(needsReply).length,settings()),
     todos:work.flatMap(b=>b.workspace.list('todos')),notes:store.list('notes'),drafts:accounts.sender || !accounts.list.length?workspace.list('drafts'):[],settings:settings(),
     sentItems,waiting:sentItems.filter(m=>m.status==='waiting'),waitingSync:mailbox.waiting.state,
-    todoAnalysis:work.find(b=>b.todoAnalysis.state.running)?.todoAnalysis.state || mailbox.todoAnalysis.state,
+    todoAnalysis:(work.find(b=>b.todoAnalysis.state.running) || work.find(b=>b.todoStatus().error || b.todoStatus().warning) || mailbox).todoStatus(),
     sync:inboxes.find(b=>b.sync.state.running)?.sync.state || inboxes.map(b=>b.sync.state).sort((a,b)=>(b.lastAt||'').localeCompare(a.lastAt||''))[0] || {...sync.state,running:false,lastAt:null},
     mailAccount:account,connections:{mail:accounts.list.some(a=>!!vault.get('mail:'+a.email)),openai:oauth.status().connected,claude:native.status.claude.connected,gemini:native.status.gemini.connected,strata:localHealth.connected,discord:!!discord.connection()},
     nativeAI:native.status,aiVaultLocked:vault.locked,oauth:oauth.status(),localAI:{...localHealth,hasToken:!!vault.get('strata')?.token},audit:workspace.list('audit').slice(-50)

@@ -1,3 +1,4 @@
+import { initialMailWindow } from './mail-history.js';
 import { createHash } from 'node:crypto';
 
 export function analysisKeys(mail) {
@@ -5,10 +6,13 @@ export function analysisKeys(mail) {
 }
 
 // Join replies by message headers. Webmail imports can also match on subject and correspondent.
-export function todoConversations(workspace,account,{receive=true,send=true}={}) {
-  const mails=(receive?workspace.list('threads'):[]).map(t=>({...t,direction:'received'}));
-  for (const sent of send?workspace.list('sent'):[]) mails.push({
-    id:'sent:'+sent.id,sentId:sent.id,direction:'sent',email:account,receivedAt:sent.sentAt,
+export function todoConversations(workspace,account,{receive=true,send=true}={},since,now) {
+  if (!(receive && workspace.hasAnalysisMail('threads',since.receive)) &&
+      !(send && workspace.hasAnalysisMail('sent',since.send))) return [];
+  const contextSince=folder=>Math.min(since[folder],now-initialMailWindow);
+  const mails=(receive?workspace.analysisMail('threads',contextSince('receive')):[]).map(t=>({...t,direction:'received'}));
+  for (const sent of send?workspace.analysisMail('sent',contextSince('send')):[]) mails.push({
+    id:'sent:'+sent.id,sentId:sent.id,direction:'sent',email:account,receivedAt:sent.sentAt,observedAt:sent.observedAt,
     recipients:sent.recipients,subject:sent.subject,body:sent.body,messageId:sent.messageId,replyToIds:sent.replyToIds
   });
   const parents=mails.map((_,i)=>i);
@@ -35,7 +39,6 @@ export function todoConversations(workspace,account,{receive=true,send=true}={})
     groups.get(id).push(mail);
   }
   const pending=[];
-  const markers=new Map(workspace.list('todo-analysis').map(r=>[r.id,r]));
   for (const group of groups.values()) {
     group.sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt) || a.id.localeCompare(b.id));
     const seen=new Set(), fresh=[];
@@ -44,7 +47,8 @@ export function todoConversations(workspace,account,{receive=true,send=true}={})
       if (keys.some(key=>seen.has(key))) continue;
       keys.forEach(key=>seen.add(key));
       m.fingerprint=createHash('sha256').update(JSON.stringify([m.subject,m.body,m.recipients,m.replyToIds])).digest('hex');
-      const records=keys.map(key=>markers.get(key)).filter(Boolean);
+      if (Date.parse(m.observedAt || m.receivedAt)<since[m.sentId?'send':'receive']) continue;
+      const records=keys.map(key=>workspace.get('todo-analysis',key)).filter(Boolean);
       if (m.state!=='done' && !records.some(r=>!r.fingerprint || r.fingerprint===m.fingerprint)) fresh.push(m);
     }
     // Keep each new message in an analysis input even on the initial history import.

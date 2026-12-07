@@ -18,7 +18,7 @@ test('analysis reads newest first, commits complete batches and resumes without 
     if (invalid && calls.length === 2) return '{"messages":[]}';
     return JSON.stringify({messages:messages.map(m=>({ n:m.n, tasks: m.subject==='3' ? [] : [{text:'확인 '+m.subject, assignedToMe:true, importance:'normal',period:m.subject==='6'?'금주':undefined}] })).reverse()});
   }};
-  const make = () => createTodoAnalysis({account, workspace, ai, emit() {}});
+  const make = () => createTodoAnalysis({account, workspace, ai, now:()=>Date.UTC(2026,10,8), emit() {}});
   try {
     for (let i=1;i<=7;i++) workspace.put('threads',{id:String(i),subject:String(i),body:'보내 주세요.',receivedAt:'2026-11-0'+i,state:i===7?'done':'open'});
     const first=make();
@@ -71,7 +71,7 @@ test('manual and hourly analysis combine both mailboxes, persist the next run an
     release();assert.deepEqual(await first,{processed:2,added:1});
     assert.deepEqual(requests[0][0].newMessages.map(m=>m.direction),['sent','received']);
     assert.equal(workspace.list('todos')[0].sentId,'out');
-    workspace.put('threads',{...incoming,id:'reply',subject:'완료 확인',replyToIds:[sent.messageId],messageId:'<reply>',receivedAt:'2026-12-03',body:'보내주신 자료 받았습니다.'});
+    workspace.put('threads',{...incoming,id:'reply',observedAt:new Date(time).toISOString(),subject:'완료 확인',replyToIds:[sent.messageId],messageId:'<reply>',receivedAt:'2026-12-03',body:'보내주신 자료 받았습니다.'});
     service=make();time+=hour-1;await service.tick();assert.equal(syncs,1);
     time++;await service.tick();assert.equal(syncs,2);
     assert.equal(requests[1][0].context.length,2);
@@ -82,5 +82,36 @@ test('manual and hourly analysis combine both mailboxes, persist the next run an
     time+=hour;await service.tick();assert.equal(service.state.error,'AI unavailable');
     time+=hour;await make().tick();assert.equal(requests.length,4);
     assert.ok(workspace.get('todo-analysis','sent:new'));
+  } finally { db.db.close(); }
+});
+
+test('upgrading a mailbox ignores old work, retries the assigned AI, and imports late arrivals once',async()=>{
+  const db=createStore(mkdtempSync(join(tmpdir(),'mms-todo-window-')));
+  const account='owner@example.test', workspace=mailboxStore(db,account);
+  let time=Date.UTC(2026,11,7,10),connected=false;
+  const boundary=time-14*86400000, calls=[];
+  const settings={provider:'strata',aiAssignments:{other:'openai'},openaiModel:'chosen'};
+  const ai={available:config=>connected && config.model==='chosen',async text(config,prompt,{messages}){
+    calls.push(messages.flatMap(m=>m.newMessages.map(x=>x.subject)));
+    return JSON.stringify({messages:messages.map(m=>({n:m.n,tasks:[]}))});
+  }};
+  const make=()=>createTodoAnalysis({workspace,account,ai,emit(){},settings:()=>settings,now:()=>time});
+  try {
+    workspace.put('meta',{id:'mail-import-history',inboxSince:null,sentSince:null});
+    for (const [id,stamp] of [['old',boundary-1],['edge',boundary]]) {
+      workspace.put('threads',{id,receivedAt:new Date(stamp).toISOString(),subject:id,body:id});
+      workspace.put('sent',{id,sentAt:new Date(stamp).toISOString(),subject:'sent '+id,body:id,recipients:[]});
+    }
+    workspace.put('todos',{id:'keep',threadId:'old',source:'ai',status:'open',text:'existing'});
+    const service=make();
+    await assert.rejects(service.analyze(settings),/OpenAI/);
+    connected=true;await service.tick();
+    assert.deepEqual(calls.flat().sort(),['edge','sent edge']);
+    time+=3600000;
+    workspace.put('threads',{id:'late',receivedAt:new Date(boundary-86400000).toISOString(),
+      observedAt:new Date(time).toISOString(),subject:'late',body:'late'});
+    await make().analyze(settings);await make().analyze(settings);
+    assert.deepEqual(calls.flat().sort(),['edge','late','sent edge']);
+    assert.equal(workspace.get('todos','keep').status,'open');
   } finally { db.db.close(); }
 });

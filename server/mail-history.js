@@ -1,12 +1,4 @@
-// Use the same local time in the preceding calendar month, clamping month ends.
-export function monthBefore(timestamp) {
-  const date=new Date(timestamp), day=date.getDate();
-  date.setDate(1);
-  date.setMonth(date.getMonth()-1);
-  const last=new Date(date.getFullYear(),date.getMonth()+1,0).getDate();
-  date.setDate(Math.min(day,last));
-  return date.getTime();
-}
+export const initialMailWindow = 14 * 86400000;
 
 const sentKeys=['webId','imapId','messageId','draftId'];
 export function rememberSent(workspace,mail,mailId) {
@@ -24,7 +16,16 @@ export function previousSent(workspace,mail) {
 
 export function initializeMailHistory(workspace,now=Date.now()) {
   let history=workspace.get('meta','mail-import-history');
-  if (history) return history;
+  if (history?.windowDays===14) return history;
+  const since=now-initialMailWindow;
+  if (history) {
+    // Recheck outstanding legacy imports against the new boundary. Keep seen IDs.
+    const previousInbox=Date.parse(workspace.get('meta','mail-sync')?.lastAt);
+    const previousSent=workspace.get('meta','sent-sync')?.coveredAt;
+    return workspace.put('meta',{...history,windowDays:14,reviewSince:since,
+      inboxSince:Number.isFinite(previousInbox)?Math.min(since,previousInbox):since,
+      sentSince:Number.isFinite(previousSent)?Math.min(since,previousSent):since,snapshots:{}});
+  }
   workspace.transaction(()=>{
     const existing=new Set([...workspace.ids('threads'),...workspace.originalIds()]);
     // Older versions also kept the POP3 thread ID after a message's tasks were analyzed.
@@ -32,8 +33,7 @@ export function initializeMailHistory(workspace,now=Date.now()) {
     for (const id of existing) workspace.put('pop3-seen',{id});
     const sent=workspace.list('sent');
     for (const mail of sent) rememberSent(workspace,mail,mail.id);
-    history={id:'mail-import-history',inboxSince:existing.size?null:monthBefore(now),
-      sentSince:sent.length?null:monthBefore(now)};
+    history={id:'mail-import-history',windowDays:14,reviewSince:since,inboxSince:since,sentSince:since};
     workspace.put('meta',history);
   });
   return history;

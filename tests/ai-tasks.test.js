@@ -23,7 +23,7 @@ test('classification, composition and translation use their assignments and pres
     return JSON.stringify({subjects:['일정 확인'],subject:'Meeting',body:'내용'});
   }};
   try {
-    for(const id of ['a','b'])ws.put('threads',{id,body:'확인해 주세요.',category:'참고',classificationPending:true});
+    for(const id of ['a','b'])ws.put('threads',{id,receivedAt:new Date().toISOString(),body:'확인해 주세요.',category:'참고',classificationPending:true});
     await classifyInbox(ws,ai,config);await classifyInbox(ws,ai,config);
     assert.equal(ws.get('threads','a').category,'수동');
     assert.equal(ws.get('threads','b').category,'회신 필요');

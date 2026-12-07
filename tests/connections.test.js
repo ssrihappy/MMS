@@ -171,7 +171,7 @@ test('Responses stream requires terminal success and handles arbitrary UTF-8 chu
   await assert.rejects(() => readResponseStream(new Response('data: {"type":"response.failed"}\n\n')));
 });
 
-test('Windows DPAPI protects persisted tokens and supports queued writes', { skip:process.platform !== 'win32' }, async () => {
+test('encrypted account storage restores AI credentials after restart', async () => {
   const dir = mkdtempSync(join(tmpdir(),'mms-vault-'));
   let store=createStore(dir);
   const vault = createVault(dir,store);
