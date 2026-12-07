@@ -45,6 +45,7 @@ test('manual Mailplug password, two real 30-second polls, webmail drafts, POP to
     assert.deepEqual(Object.keys(result.data.protocols).sort(),['imap','pop3']);
     assert.ok(Object.values(result.data.protocols).every(p=>p.ok));
     let state=await waitFor(s=>s.threads.length===1 && s.sentItems.length===1);
+    assert.equal(state.threads[0].arrivalSequence,undefined);
     assert.equal(state.waiting.length,0);assert.equal(state.settings.pollMinutes,0.5);
     assert.equal(state.sync.method,'POP3');assert.equal(state.waitingSync.method,'IMAP');
     assert.equal((await login('fixture-rejected')).code,400);
@@ -66,6 +67,7 @@ test('manual Mailplug password, two real 30-second polls, webmail drafts, POP to
     assert.match(savedReply.body,/> fixture body 1/);
     assert.doesNotMatch(savedReply.body,/private@example/);
     update({inbox:[1,2],sent:[1,2]});state=await waitFor(s=>s.threads.length===2 && s.sentItems.length===2);
+    assert.ok(state.threads.find(m=>m.subject==='Received 2').arrivalSequence>0);
     const first=[Date.parse(state.sync.lastAt),Date.parse(state.waitingSync.lastAt)];
     update({inbox:[1,2,3],sent:[1,2,3]});state=await waitFor(s=>s.threads.length===3 && s.sentItems.length===3);
     const deltas=[Date.parse(state.sync.lastAt)-first[0],Date.parse(state.waitingSync.lastAt)-first[1]];
@@ -81,6 +83,8 @@ test('manual Mailplug password, two real 30-second polls, webmail drafts, POP to
     assert.ok(!readFileSync(join(data,'accounts.sqlite')).includes(Buffer.from(password)));
     if(process.platform!=='win32') assert.equal(statSync(join(data,'accounts.key')).mode & 0o777,0o600);
     update({inbox:[1,2,3,4,5]});assert.equal((await api('/mail/sync',{})).code,200);
-    assert.equal((await api('/state')).data.threads.length,5);
+    const final=(await api('/state')).data;
+    assert.equal(final.threads.length,5);
+    assert.ok(final.threads.find(m=>m.subject==='Received 5').arrivalSequence>0);
   } finally {await stop();}
 });

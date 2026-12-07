@@ -216,6 +216,11 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
       replyToIds:[mail.inReplyTo,...[mail.references || []].flat()].filter(Boolean),attachments: attachmentsOf(mail) };
     store.transaction(() => {
       store.putOriginal(id, source);
+      if (!initial.has(id) && initialCutoff == null) {
+        const last = store.get('meta','inbox-arrival');
+        thread.arrivalSequence = Math.max(Date.now(), (last?.sequence || 0) + 1);
+        store.put('meta',{id:'inbox-arrival',sequence:thread.arrivalSequence});
+      }
       store.put('threads', thread);
       store.put('pop3-seen',{id});
       if (identity) store.put('pop3-seen',{id:identity});

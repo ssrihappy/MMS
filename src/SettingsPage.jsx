@@ -1,7 +1,7 @@
 import AIModelsPanel from './AIModelsPanel.jsx';
 import MailAccountsPanel from './MailAccountsPanel.jsx';
 import { renderSignature } from '../shared/signature.js';
-import { weatherCities } from '../shared/briefing.js';
+import BrowserMailSettings from './BrowserMailSettings.jsx';
 import React, { useState } from 'react';
 import { Check, Trash2 } from 'lucide-react';
 
@@ -58,13 +58,7 @@ export default function SettingsPage({ data, run, api }) {
     </section>
     <AIModelsPanel data={data} run={run} api={api}/>
     <div className="settings-grid">
-      <section className="panel settings-panel">
-        <h2>오늘의 브리핑</h2>
-        <label className="field">브리핑 날씨 지역<select value={settings.weatherCity || ''} onChange={e=>set('weatherCity',e.target.value)}>
-          <option value="">날씨 사용 안 함</option>{Object.keys(weatherCities).map(city=><option key={city}>{city}</option>)}
-        </select></label>
-        <button disabled={!!pending} className="button primary" onClick={()=>action('save',()=>api('/settings','PUT',{weatherCity:settings.weatherCity || ''}),'설정을 저장했습니다.')}><Check size={15}/>설정 저장</button>
-      </section>
+      <BrowserMailSettings/>
       <section className="panel settings-panel">
         <div><h2>최근 AI 분석 기록</h2>{data.audit.length ? data.audit.slice(-5).reverse().map(a => <p key={a.id}>{a.task} · {a.provider} / {a.model}<small>{new Date(a.at).toLocaleString('ko-KR')}</small></p>) : <p className="subtle">아직 AI 분석을 요청하지 않았습니다.</p>}</div>
       </section>

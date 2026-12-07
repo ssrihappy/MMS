@@ -3,8 +3,7 @@ import {recoverDraftTransfers,transferDraft} from './draft-transfer.js';
 import { inferSchedule,registerSchedule,calendarFields,calendarSourceUrl } from './mail-schedule.js';
 import {aiProviders,taskConfig,modelChoices} from '../shared/ai-tasks.js';
 import {classifyInbox} from './mail-classification.js';
-import { needsReply, checklistTodos } from '../shared/briefing.js';
-import { createBriefingGreeting } from './briefing-greeting.js';
+import { checklistTodos } from '../shared/briefing.js';
 import { defaultSignature } from '../shared/signature.js';
 import { createNativeAI } from './native-ai.js';
 import { periods, todoPeriod } from '../shared/todos.js';
@@ -65,7 +64,6 @@ app.use((req,res,next)=>{
 });
 app.use(express.json({limit:'1mb'}));
 const events=new Set(); const emit=()=>events.forEach(r=>r.write('data: refresh\n\n'));
-const readGreeting=createBriefingGreeting({ai,store,emit});
 let accounts=mailAccounts(store);
 const contexts=new Map();
 const settings=(workspace=mailbox.workspace)=>{
@@ -189,7 +187,7 @@ app.get('/api/state',(req,res)=>{
     settingsRevision,importsPaused,localBrowserAvailable:process.platform==='win32' || !!process.env.DISPLAY,modelCatalogs:modelCatalogs(settings()),
     mailAccounts:accounts.list.map(a=>({...a,send:a.email===accounts.sender,connected:!!vault.get('mail:'+a.email),protocols:openMailbox(a.email).access.protocols,sync:openMailbox(a.email).sync.state})),
     sendAccount:accounts.sender,senderWeb:mailbox.provider==='mailplug'?settings().webmailUrl:mailProviders[mailbox.provider].web,
-    threads,greeting:readGreeting(threads.filter(needsReply).length,settings()),
+    threads,
     todos:work.flatMap(b=>b.workspace.list('todos')),notes:store.list('notes'),drafts:accounts.sender || !accounts.list.length?workspace.list('drafts'):[],settings:settings(),
     sentItems,waiting:sentItems.filter(m=>m.status==='waiting'),waitingSync:mailbox.waiting.state,
     todoAnalysis:(work.find(b=>b.todoAnalysis.state.running) || work.find(b=>b.todoStatus().error || b.todoStatus().warning) || mailbox).todoStatus(),
@@ -289,7 +287,7 @@ app.post('/api/ai/test',async(req,res)=>{
   res.json({output});
 });
 app.put('/api/connections/strata/token',async(req,res)=>{const token=parseLocalToken(req.body.token);await vault.set('strata',token?{token,baseUrl:settings().strataBaseUrl}:null);localHealth={connected:false,error:null,checkedAt:null};emit();res.json({ok:true});});
-app.get('/api/events',(req,res)=>{res.set({'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});res.flushHeaders();events.add(res);const timer=setInterval(()=>res.write(': heartbeat\n\n'),20000);req.on('close',()=>{clearInterval(timer);events.delete(res);});});
+app.get('/api/events',(req,res)=>{res.set({'Content-Type':'text/event-stream','X-Accel-Buffering':'no','Cache-Control':'no-cache','Connection':'keep-alive'});res.flushHeaders();events.add(res);const timer=setInterval(()=>res.write(': heartbeat\n\n'),20000);req.on('close',()=>{clearInterval(timer);events.delete(res);});});
 app.put('/api/threads/:id/repository', async (req, res) => {
   const {workspace, ensureOriginal} = req.mailbox;
   const thread = lookup(workspace, 'threads', req.params.id);
@@ -646,12 +644,6 @@ function pollMail() {
     mailbox.waiting.tick(settings(),{scheduled:true})?.catch(()=>{});
 }
 setInterval(pollMail,mailPollMs).unref();
-function refreshGreeting() {
-  const pending=receiveBoxes().some(box=>box.workspace.list('threads').some(needsReply));
-  readGreeting(pending,settings());
-  emit();
-  setTimeout(refreshGreeting,3600000-Date.now()%3600000).unref();
-}
 setInterval(()=>{
   if (switching || resetting || importsPaused) return;
   for (const box of workBoxes()) if (box.account) box.todoAnalysis.tick();
@@ -660,9 +652,9 @@ const server=app.listen(port,'127.0.0.1',()=>{
   recoverDraftTransfers(store.db);
   // Refresh a CLI connection on restart only after this workspace has requested its models.
   const providers=['claude','gemini'].filter(p => store.get('meta','ai-models-'+p));
-  const checks=Object.fromEntries(providers.map(provider=>[provider,native.check(provider)
-    .then(models=>store.put('meta',{id:'ai-models-'+provider,models})).catch(()=>{}).finally(emit)]));
-  Promise.resolve(checks[taskConfig(settings(),'other').provider]).then(refreshGreeting);
+  for (const provider of providers) {
+    native.check(provider).then(models=>store.put('meta',{id:'ai-models-'+provider,models})).catch(()=>{}).finally(emit);
+  }
   console.log(`MMS ready at http://127.0.0.1:${port}`);
   pollMail();
 });

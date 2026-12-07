@@ -1,5 +1,4 @@
 import { isIP } from 'node:net';
-import { weatherCities } from '../shared/briefing.js';
 import {aiProviders,aiTasks,effortLabels,taskAssignments} from '../shared/ai-tasks.js';
 import {mailPollMs} from '../shared/mail-poll.js';
 export const defaults = {
@@ -17,6 +16,11 @@ export function migrateSettings(store) {
     store.put('settings', { ...old, mailMode: 'pop3', webmailUrl: defaults.webmailUrl });
   }
   const saved=store.get('settings','main');
+  if ('weatherCity' in saved || 'briefTime' in saved) {
+    delete saved.weatherCity;
+    delete saved.briefTime;
+    store.put('settings',saved);
+  }
   if(!saved.aiAssignments || saved.pollMinutes!==defaults.pollMinutes || saved.claudeModel===undefined || saved.geminiModel===undefined)
     store.put('settings',{...defaults,...saved,pollMinutes:defaults.pollMinutes,aiAssignments:taskAssignments(saved)});
 }
@@ -44,10 +48,6 @@ export function parseLocalToken(value) {
 }
 export function parseSettings(current, input) {
   const next = { ...current };
-  if (input.weatherCity!==undefined) {
-    if (input.weatherCity!=='' && (typeof input.weatherCity!=='string' || !Object.hasOwn(weatherCities,input.weatherCity))) throw Error('날씨 지역을 확인해 주세요.');
-    next.weatherCity=input.weatherCity;
-  }
   if (input.signature!==undefined) {
     if (typeof input.signature!=='string' || input.signature.length>5000) throw Error('고정 문구는 5,000자 이내로 입력해 주세요.');
     next.signature=input.signature.replace(/\r\n?/g,'\n');
