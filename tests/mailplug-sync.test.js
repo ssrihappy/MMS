@@ -55,7 +55,16 @@ test('manual Mailplug password, two real 30-second polls, webmail drafts, POP to
     const transfer=await api('/drafts/'+d.id+'/save',review);assert.equal(transfer.code,200);
     assert.equal(new URL(transfer.data.remoteUrl).pathname,'/mail/draft');assert.equal(transfer.data.status,'saved');
     assert.equal((await api('/drafts/'+d.id+'/save',review)).code,200);assert.equal(read().drafts.length,1);
-    assert.equal(read().drafts[0].reply,'<received1@example.test>');
+    const savedReply=read().drafts[0];
+    assert.equal(savedReply.reply,'<received1@example.test>');
+    assert.deepEqual(savedReply.references,['<root@example.test>','<previous@example.test>','<received1@example.test>']);
+    assert.deepEqual(savedReply.to,['contact@example.test','peer@example.test']);
+    assert.deepEqual(savedReply.cc,['reviewer@example.test']);
+    assert.equal(savedReply.bcc,undefined);
+    assert.ok(savedReply.body.startsWith(d.body));
+    assert.equal(savedReply.body.split('----- 원본 메일 -----').length,2);
+    assert.match(savedReply.body,/> fixture body 1/);
+    assert.doesNotMatch(savedReply.body,/private@example/);
     update({inbox:[1,2],sent:[1,2]});state=await waitFor(s=>s.threads.length===2 && s.sentItems.length===2);
     const first=[Date.parse(state.sync.lastAt),Date.parse(state.waitingSync.lastAt)];
     update({inbox:[1,2,3],sent:[1,2,3]});state=await waitFor(s=>s.threads.length===3 && s.sentItems.length===3);

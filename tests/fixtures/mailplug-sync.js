@@ -19,7 +19,9 @@ function message(n,sent=false) {
   const from=sent?account:peer,to=sent?peer:account;
   const subject=(sent?'Sent ':'Received ')+n;
   const messageId='<'+(sent?'sent':'received')+n+'@example.test>';
-  const source=Buffer.from(['From: '+from,'To: '+to,'Date: '+new Date(date).toUTCString(),'Subject: '+subject,
+  const source=Buffer.from(['From: '+from,'To: '+to+(sent?'':', peer@example.test'),'Date: '+new Date(date).toUTCString(),'Subject: '+subject,
+    ...(!sent?['Reply-To: contact@example.test','Cc: reviewer@example.test, '+account,
+      'Bcc: private@example.test','References: <root@example.test> <previous@example.test>']:[]),
     'Message-ID: '+messageId,'Content-Type: text/plain; charset=utf-8','','fixture body '+n].join('\r\n'));
   return {source,messageId,subject,to,from};
 }
@@ -68,6 +70,6 @@ ImapFlow.prototype.fetchAll=async function(uids){
 ImapFlow.prototype.download=async function(uid){return {content:Readable.from(['fixture body '+uid])};};
 ImapFlow.prototype.append=async function(folder,bytes,flags){
   const mail=await simpleParser(bytes),db=read();assert.equal(folder,'Drafts');assert.deepEqual(flags,['\\Draft']);
-  db.drafts.push({subject:mail.subject,messageId:mail.messageId,reply:mail.inReplyTo,to:mail.to?.value?.[0]?.address});
+  db.drafts.push({subject:mail.subject,messageId:mail.messageId,reply:mail.inReplyTo,to:mail.to?.value.map(v=>v.address),cc:mail.cc?.value.map(v=>v.address),bcc:mail.bcc?.text,references:mail.references,body:mail.text});
   save(db);return {uid:db.drafts.length};
 };

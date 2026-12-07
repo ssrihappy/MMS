@@ -100,8 +100,8 @@ export async function draftContent({ai,config,prompt,thread,tone,language='ko'})
   const content=parseContent(output);
   const subjects=Array.isArray(content?.subjects)?[...new Set(content.subjects.map(cleanSubject).filter(Boolean))].slice(0,3):[];
   if (!subjects.length || typeof content?.body!=='string' || !content.body.trim()) throw Error('AI가 제목과 본문을 모두 작성하지 못했습니다. 초안 만들기를 다시 눌러 주세요.');
-  if (language==='ko' && reply && !subjects.includes(reply)) subjects.push(reply);
-  return {demo:false,subject:subjects[0],subjectSuggestions:subjects,body:signedBody(content.body,translateClosing ? translatedSignature(content) : signature)};
+  const choices=reply?[reply,...subjects.filter(s=>s!==reply)]:subjects;
+  return {demo:false,subject:choices[0],subjectSuggestions:choices,body:signedBody(content.body,translateClosing ? translatedSignature(content) : signature)};
 }
 
 export async function translateDraft({ai,config,language,subject,body}) {

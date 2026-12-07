@@ -6,8 +6,8 @@ test('reply suggestions retain the thread subject and apply the saved closing on
   const ai={available:()=>true,text:async()=>JSON.stringify({subjects:['견적 일정 회신','납기 확인'],body:'자료를 보냅니다.\n\n감사합니다.\n작성자 드림'})};
   const result=await draftContent({ai,config:{name:'작성자'},prompt:'자료 전달',thread:{subject:'RE: 견적 문의'}});
   assert.equal(result.body,'자료를 보냅니다.\n\n감사합니다.\n\n작성자 드림');
-  assert.deepEqual(result.subjectSuggestions,['견적 일정 회신','납기 확인','RE: 견적 문의']);
-  assert.equal(result.subject,'견적 일정 회신');
+  assert.deepEqual(result.subjectSuggestions,['RE: 견적 문의','견적 일정 회신','납기 확인']);
+  assert.equal(result.subject,'RE: 견적 문의');
 });
 
 test('template drafts support an empty signature and repeatable name placeholders',async()=>{
@@ -27,7 +27,7 @@ test('foreign-language drafts use Humanizer and localize the default closing',as
       return JSON.stringify({subjects:['A'],body:'B',signature:closing+'\nKim'});
     }};
     const result=await draftContent({ai,config:{name:'Kim'},language,prompt:'회신',thread:{subject:'원제목'}});
-    assert.deepEqual(result.subjectSuggestions,['A']);
+    assert.deepEqual(result.subjectSuggestions,['RE: 원제목','A']);
     assert.ok(result.body.includes(closing));
     assert.ok(result.body.endsWith('Kim'));
   }

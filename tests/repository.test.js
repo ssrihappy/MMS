@@ -137,6 +137,26 @@ test('briefing and repository open original mail and download its attachments, i
     const redirect = await fetch(base+raw,{redirect:'manual'});
     assert.equal(redirect.status,302);
     assert.equal(redirect.headers.get('location'),'https://gw.mailplug.com/mail/inbox/messages/42');
+    await repository.click();
+    await row('Legacy mail').locator('.mail-main').click();
+    await page.getByRole('button',{name:'회신 초안 작성'}).click();
+    await page.getByRole('dialog').getByText('원본 메일 보기').click();
+    await page.getByRole('dialog').getByText(/첨부한 일정표입니다/).waitFor();
+    await page.getByRole('dialog').getByRole('textbox').fill('확인했습니다.');
+    await page.getByRole('button',{name:'제목·본문 만들기'}).click();
+    const reply=page.locator('.draft-card').filter({has:page.getByRole('checkbox',{name:'회신에 원본 메일 포함'})});
+    assert.equal(await reply.getByLabel('받는 사람').inputValue(),'sender@example.test');
+    assert.equal(await reply.getByLabel('참조',{exact:true}).inputValue(),'team@example.test');
+    assert.equal(await reply.getByLabel('회신에 원본 메일 포함').isChecked(),true);
+    await reply.getByText('원본 메일 보기').click();
+    await reply.locator('details').getByText(/첨부한 일정표입니다/).waitFor();
+    await reply.getByLabel('참조',{exact:true}).fill('edited@example.test');
+    await reply.getByLabel('회신에 원본 메일 포함').uncheck();
+    const localSave=page.waitForResponse(r=>r.url().includes('/api/drafts/') && r.request().method()==='PUT');
+    await reply.getByRole('button',{name:'수정 저장'}).click();assert.equal((await localSave).status(),200);
+    await page.reload();
+    assert.equal(await reply.getByLabel('참조',{exact:true}).inputValue(),'edited@example.test');
+    assert.equal(await reply.getByLabel('회신에 원본 메일 포함').isChecked(),false);
     const draft=await (await fetch(base+'/api/drafts/generate',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({prompt:'일정을 알려주세요.'})})).json();
     await page.goto(base+'/?view=drafts');
@@ -146,7 +166,7 @@ test('briefing and repository open original mail and download its attachments, i
     await page.route('**'+savePath,r=>r.fulfill({json:{status:'saved'}}));
     const request=page.waitForRequest(r=>new URL(r.url()).pathname===savePath);
     await editor.getByRole('button',{name:'임시저장으로 전달'}).click();
-    assert.deepEqual((await request).postDataJSON(),{from:account,to:'',subject:draft.subject,body:'편집 중인 본문',updatedAt:draft.updatedAt});
+    assert.deepEqual((await request).postDataJSON(),{from:account,to:'',cc:'',subject:draft.subject,body:'편집 중인 본문',updatedAt:draft.updatedAt});
     await fetch(base+'/api/connections/mail',{method:'DELETE'});
     assert.equal((await fetch(base+raw)).status,404);
   } finally {
