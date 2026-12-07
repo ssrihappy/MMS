@@ -193,9 +193,11 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
         },probe.base);
         if (profile?.email?.toLowerCase()!==account) throw Error('Mailplug 웹메일에 현재 초안과 같은 계정으로 로그인해 주세요.');
         const html=draft.body.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\r\n?|\n/g,'<br>');
+        const recipients=list=>(list || '').split(',').map(value=>value.trim()).filter(Boolean)
+          .map(emailAddress=>({emailAddress,displayName:''}));
         const payload={transferMode:'save',sender:{emailAddress:account,displayName:profile.name || account},
-          subject:draft.subject,body:html,toRecipients:draft.to?[{emailAddress:draft.to,displayName:''}]:[],
-          ccRecipients:[],bccRecipients:[],sendMailSaveMode:'save',isMultiSend:false,scheduleSend:{type:'unit',value:'0'},
+          subject:draft.subject,body:html,toRecipients:recipients(draft.to),
+          ccRecipients:recipients(draft.cc),bccRecipients:[],sendMailSaveMode:'save',isMultiSend:false,scheduleSend:{type:'unit',value:'0'},
           reservedTime:0,gradeMode:'normal'};
         beforeWrite();
         const receipt=await apiFetch(async ({base,payload})=>{

@@ -56,8 +56,8 @@ test('Mailplug API reuses session cookies in the background after login, closing
   try {
     assert.equal((await connector.open(defaults)).connected, true);
     const account='owner@example.test',workspace=mailboxStore(store,account);
-    const draft=workspace.put('drafts',{status:'local',updatedAt:'v1',to:'',subject:'처음',body:'처음'});
-    const input={from:account,updatedAt:'v1',to:'',subject:'편집한 제목',body:'<참고>\n초안'};
+    const draft=workspace.put('drafts',{status:'local',updatedAt:'v1',to:'',subject:'처음',body:'처음',originalQuote:'> 원문 <내용>',includeOriginal:true});
+    const input={from:account,updatedAt:'v1',to:'a@example.test, b@example.test',cc:'c@example.test, A@example.test',subject:'편집한 제목',body:'<참고>\n초안'};
     const save=(d,start)=>connector.saveDraft(defaults,account,d,start);
     await assert.rejects(connector.saveDraft(defaults,'other@example.test',draft,()=>assert.fail()),/같은 계정/);
     let refreshes=0;
@@ -67,8 +67,10 @@ test('Mailplug API reuses session cookies in the background after login, closing
     await transferDraft({workspace,account},draft.id,input,save,()=>{},onSaved);
     assert.equal(refreshes,1);
     assert.equal(saves.length,1);assert.equal(saves[0].transferMode,'save');
-    assert.equal(saves[0].body,'&lt;참고&gt;<br>초안');assert.equal(saves[0].subject,input.subject);
-    assert.deepEqual(saves[0].toRecipients,[]);
+    assert.equal(saves[0].body,'&lt;참고&gt;<br>초안<br><br>&gt; 원문 &lt;내용&gt;');assert.equal(saves[0].subject,input.subject);
+    assert.deepEqual(saves[0].toRecipients.map(r=>r.emailAddress),['a@example.test','b@example.test']);
+    assert.deepEqual(saves[0].ccRecipients.map(r=>r.emailAddress),['c@example.test']);
+    assert.deepEqual(saves[0].bccRecipients,[]);
     const [sent]=await connector.collectSent(defaults,'owner@example.test',new Set());
     assert.equal(sent.body,'납기를 알려 주세요.');
     assert.deepEqual(sent.recipients,['supplier@example.test']);

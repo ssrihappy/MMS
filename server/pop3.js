@@ -101,6 +101,28 @@ function attachmentsOf(mail) {
   return mail.attachments.map((file, index) => ({ name: file.filename || '첨부파일-' + (index + 1), size: file.size }));
 }
 
+function replyHeaders(mail) {
+  const addresses=field=>(mail.headers.get(field)?.value || []).flatMap(value=>value.group || [value])
+    .filter(value=>value.address).map(({name,address})=>({name,address}));
+  return {recipients:{to:addresses('to'),cc:addresses('cc')},replyTo:addresses('reply-to'),
+    references:[mail.references || mail.inReplyTo || []].flat()};
+}
+
+export async function replySource(workspace,thread) {
+  if (thread.replyTo && thread.references) return thread;
+  const raw=workspace.getOriginal(thread.id);
+  if (!raw) return thread;
+  let end=raw.indexOf('\r\n\r\n');
+  if (end<0) end=raw.indexOf('\n\n');
+  const mail=await parseOriginal(end<0?raw:raw.subarray(0,end));
+  const from=mail.from?.value?.[0];
+  const headers=replyHeaders(mail);
+  return {...thread,...headers,email:from?.address || thread.email,sender:from?.name || thread.sender,
+    recipients:{to:headers.recipients.to.length?headers.recipients.to:thread.recipients?.to,
+      cc:headers.recipients.cc.length?headers.recipients.cc:thread.recipients?.cc},
+    messageId:mail.messageId || thread.messageId};
+}
+
 export async function restoreOriginal(workspace, account, id, password) {
   let source=workspace.getOriginal(id);
   if (!source) {
@@ -181,9 +203,7 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
     }
     const headers = mail.headers, body = mail.text || '';
     const from = headers.get('from')?.value?.[0] || {};
-    const addresses = field => (headers.get(field)?.value || []).flatMap(value => value.group || [value])
-      .filter(value => value.address).map(({name,address}) => ({name, address}));
-    const recipients = { to: addresses('to'), cc: addresses('cc') };
+    const {recipients,replyTo,references}=replyHeaders(mail);
     const includesAccount = field => recipients[field].some(x => x.address.toLowerCase() === account);
     const received = box.deliveryDate?.(number) || deliveryDate(mail);
     const date = received instanceof Date && Number.isFinite(received.getTime()) ? received : new Date();
@@ -192,7 +212,7 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
       email: from.address || '', org: '', body, summary: quote || body.slice(0, 160), quote,
       category: quote ? '회신 필요' : '참고', classificationPending:true, priority: 'P3', role: includesAccount('to') ? 'To' : includesAccount('cc') ? 'CC' : '미확인',
       state: 'open', tag: '받은메일', receivedAt: date.toISOString(), time: date.toLocaleString('ko-KR'),
-      source: box.source || 'pop3', recipients, observedAt:new Date().toISOString(), importedAt: new Date(now).toISOString(), analysis: '본문 규칙 분류', messageId: headers.get('message-id') || null,
+      source: box.source || 'pop3', recipients, replyTo, references, observedAt:new Date().toISOString(), importedAt: new Date(now).toISOString(), analysis: '본문 규칙 분류', messageId: headers.get('message-id') || null,
       replyToIds:[mail.inReplyTo,...[mail.references || []].flat()].filter(Boolean),attachments: attachmentsOf(mail) };
     store.transaction(() => {
       store.putOriginal(id, source);

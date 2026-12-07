@@ -19,7 +19,8 @@ import { createVault } from './vault.js';
 import { createOAuth } from './oauth.js';
 import { createTodoAnalysis, recordTodoAnalysis } from './todo-analysis.js';
 import { createAI } from './ai.js';
-import { mailAddress, parseOriginal, restoreOriginal } from './pop3.js';
+import {draftRecipients,replyDraftFields} from './draft-reply.js';
+import { mailAddress, parseOriginal, restoreOriginal, replySource } from './pop3.js';
 import {mailAccounts} from './mail-accounts.js';
 import {mailProviders} from '../shared/mail-providers.js';
 import {appendDraft} from './provider-imap.js';
@@ -507,12 +508,14 @@ app.delete('/api/notes/:id',(req,res)=>{
 });
 app.put('/api/notes/:id',(req,res)=>{const n=lookup(store,'notes',req.params.id);if(typeof req.body.body!=='string')throw Error('메모 내용을 확인해 주세요.');if(n.body!==req.body.body)n.versions=[{body:n.body,at:n.updatedAt},...(n.versions||[])].slice(0,20);n.body=req.body.body;n.title=text(req.body.title,200);n.updatedAt=new Date().toISOString();res.json(store.put('notes',n));emit();});
 app.post('/api/drafts/generate',async(req,res)=>{
-  const {workspace}=accounts.list.length?requireSender():req.mailbox, prompt=text(req.body.prompt,4000);
-  const thread=req.body.threadId?owner(receiveBoxes(),'threads',req.body.threadId).workspace.get('threads',req.body.threadId):null;
+  const {workspace,account}=accounts.list.length?requireSender():req.mailbox, prompt=text(req.body.prompt,4000);
+  const source=req.body.threadId && owner(receiveBoxes(),'threads',req.body.threadId);
+  const thread=source && source.workspace.get('threads',req.body.threadId);
+  const reply=thread?replyDraftFields(await replySource(source.workspace,thread),source.account,account):{to:'',cc:''};
   const content=await draftContent({ai,config:settings(workspace),prompt,thread,tone:req.body.tone,language:req.body.language});
   if (res.destroyed) return;
-  res.json(workspace.put('drafts',{...content,threadId:thread?.id,to:thread?.email||'',prompt,status:'local',
-    messageId:thread?.messageId,sourceUrl:thread?.sourceUrl,updatedAt:new Date().toISOString()}));emit();
+  res.json(workspace.put('drafts',{...content,...reply,threadId:thread?.id,prompt,status:'local',
+    sourceUrl:thread?.sourceUrl,updatedAt:new Date().toISOString()}));emit();
 });
 app.post('/api/drafts/:id/translate',async(req,res)=>{
   const {workspace}=req.mailbox;
@@ -525,7 +528,17 @@ app.delete('/api/drafts/:id',(req,res)=>{
   if (['sending','preparing_transfer','saving_remote'].includes(draft?.status)) throw Object.assign(Error('처리 중인 초안입니다.'),{status:409});
   ws.remove('drafts',req.params.id);res.json({ok:true});emit();
 });
-app.put('/api/drafts/:id',(req,res)=>{const d=lookup(req.mailbox.workspace,'drafts',req.params.id);if(['sent','sending','send_unknown','preparing_transfer','saving_remote','save_unknown'].includes(d.status))throw Object.assign(Error('현재 상태에서는 초안을 수정할 수 없습니다.'),{status:409});if(d.status==='saved')throw Error('이미 웹메일에 저장된 초안입니다.');for(const k of ['subject','body'])d[k]=text(req.body[k]);d.to=req.body.to===''?'':text(req.body.to);d.updatedAt=new Date().toISOString();d.sendError=null;res.json(req.mailbox.workspace.put('drafts',d));emit();});
+app.put('/api/drafts/:id',(req,res)=>{
+  const {workspace}=req.mailbox,draft=lookup(workspace,'drafts',req.params.id);
+  if (['sent','sending','send_unknown','preparing_transfer','saving_remote','save_unknown'].includes(draft.status))
+    throw Object.assign(Error('현재 상태에서는 초안을 수정할 수 없습니다.'),{status:409});
+  if (draft.status==='saved') throw Error('이미 웹메일에 저장된 초안입니다.');
+  const recipients=draftRecipients(req.body.to,req.body.cc ?? draft.cc);
+  if (draft.originalQuote && typeof req.body.includeOriginal==='boolean') draft.includeOriginal=req.body.includeOriginal;
+  res.json(workspace.put('drafts',{...draft,...recipients,subject:text(req.body.subject),body:text(req.body.body),
+    updatedAt:new Date().toISOString(),sendError:null}));
+  emit();
+});
 // Older clients must not interpret a draft save as a successful delivery.
 app.post('/api/drafts/:id/send',(req,res)=>res.status(410).json({error:'웹메일 임시보관함에서 받는 사람과 내용을 확인한 뒤 보내기를 눌러 주세요.'}));
 app.post('/api/drafts/:id/save',async(req,res)=>{

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import {draftBodyWithOriginal} from '../shared/draft-reply.js';
 import DraftLanguageSelect from './DraftLanguageSelect.jsx';
 import { X, Copy, ExternalLink, FolderInput } from 'lucide-react';
 
@@ -13,7 +14,7 @@ export default function DraftEditor({ draft, run, api, account, webmailUrl }) {
   const canSend = !transferring && !['sent','sending','send_unknown','save_unknown'].includes(draft.status);
   const locked = !canSend || draft.status==='saved';
   const d = locked ? draft : { ...draft, ...edits };
-  const dirty = ['to', 'subject', 'body'].some(key => d[key] !== draft[key]);
+  const dirty = ['to', 'cc', 'subject', 'body', 'includeOriginal'].some(key => d[key] !== draft[key]);
   const field = (key, value) => setEdits(current => ({ ...current, [key]: value }));
   const path = '/drafts/' + draft.id;
 
@@ -29,16 +30,20 @@ export default function DraftEditor({ draft, run, api, account, webmailUrl }) {
   async function save() {
     setPending(true);
     try {
-      const saved = await run(() => api(path, 'PUT', {to:d.to, subject:d.subject, body:d.body}), '초안을 저장했습니다.');
+      const saved = await run(() => api(path, 'PUT', {to:d.to, cc:d.cc, subject:d.subject, body:d.body, includeOriginal:d.includeOriginal}), '초안을 저장했습니다.');
       if (saved) setEdits({});
     } finally { setPending(false); }
   }
   async function copyBody() {
-    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(d.body);
+    const body=draftBodyWithOriginal(d);
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(body);
     else {
-      const field=document.getElementById('draft-body-'+draft.id);
-      field.focus();field.select();
-      if (!document.execCommand('copy')) throw Error('본문이 선택되었습니다. Ctrl+C로 복사하세요.');
+      const field=document.createElement('textarea');
+      field.value=body;document.body.append(field);
+      try {
+        field.select();
+        if (!document.execCommand('copy')) throw Error('본문을 복사하지 못했습니다.');
+      } finally {field.remove();}
     }
     return true;
   }
@@ -46,7 +51,7 @@ export default function DraftEditor({ draft, run, api, account, webmailUrl }) {
     if (pending) return;
     setPending(true);
     try {
-      const result=await run(()=>api(path+'/save','POST',{from:account,to:(d.to||'').trim(),subject:d.subject,body:d.body,
+      const result=await run(()=>api(path+'/save','POST',{from:account,to:(d.to||'').trim(),cc:d.cc,subject:d.subject,body:d.body,includeOriginal:d.includeOriginal,
         updatedAt:draft.updatedAt}),'웹메일 임시보관함에 저장했습니다.');
       if (result) setEdits({});
     } finally {setPending(false);}
@@ -59,13 +64,19 @@ export default function DraftEditor({ draft, run, api, account, webmailUrl }) {
       </span><button className="icon-btn" aria-label="초안 닫고 삭제" title="초안 닫고 삭제" disabled={pending || transferring || draft.status==='sending'}
         onClick={()=>run(()=>api(path,'DELETE'),'초안을 삭제했습니다.')}><X size={17}/></button>
     </div>
-    <label className="field">받는 사람<input type="email" value={d.to || ''} placeholder="name@example.com" readOnly={locked || pending} onChange={e => field('to', e.target.value)} /></label>
+    <label className="field">받는 사람<input type="email" multiple value={d.to || ''} placeholder="name@example.com" readOnly={locked || pending} onChange={e => field('to', e.target.value)} /></label>
+    {(d.threadId || d.cc) && <label className="field">참조<input type="email" multiple value={d.cc || ''} placeholder="여러 주소는 쉼표로 구분" readOnly={locked || pending} onChange={e=>field('cc',e.target.value)}/></label>}
     <label className="field">제목<input value={d.subject} readOnly={locked || pending} onChange={e => field('subject', e.target.value)} /></label>
     {!locked && draft.subjectSuggestions?.length>0 && <div className="subject-suggestions" role="group" aria-label="추천 제목">
       <small>추천 제목</small>{draft.subjectSuggestions.map(subject=><button key={subject} type="button"
         className="button" aria-pressed={d.subject===subject} disabled={pending} onClick={()=>field('subject',subject)}>{subject}</button>)}
     </div>}
     <textarea id={'draft-body-'+draft.id} aria-label="초안 본문" value={d.body} readOnly={locked || pending} onChange={e => field('body', e.target.value)} />
+    {d.originalQuote && <div className="draft-original">
+      <label><input type="checkbox" checked={d.includeOriginal!==false} disabled={locked || pending}
+        onChange={e=>field('includeOriginal',e.target.checked)}/> 회신에 원본 메일 포함</label>
+      <details><summary>원본 메일 보기</summary><div className="prewrap">{d.originalQuote}</div></details>
+    </div>}
     {canSend && /첨부/.test(d.body) && <p className="hint warning">첨부 파일이 필요하면 웹메일에서 파일을 추가하고 발송해 주세요.</p>}
     {draft.sendError && <p className="hint warning" role="status">{draft.sendError}</p>}
     <div className="inline">

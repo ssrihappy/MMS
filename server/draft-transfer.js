@@ -1,3 +1,6 @@
+import {draftRecipients} from './draft-reply.js';
+import {draftBodyWithOriginal} from '../shared/draft-reply.js';
+
 const conflict=message=>Object.assign(Error(message),{status:409});
 const uncertain='웹메일 임시보관함에서 저장 결과를 확인해 주세요.';
 
@@ -18,12 +21,13 @@ export async function transferDraft({workspace,account},id,input,save,emit,onSav
   const {subject,body,to}=input;
   if (typeof subject!=='string' || !subject.trim() || subject.length>1000 || /[\r\n\0]/.test(subject) ||
       typeof body!=='string' || !body.trim() || body.length>50000) throw Error('초안 제목과 본문을 확인해 주세요.');
-  if (typeof to!=='string' || to && (to.length>254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to))) throw Error('받는 사람의 메일 주소를 확인해 주세요.');
-  const draft={...current,to,subject,body,updatedAt:new Date().toISOString(),sendError:null};
+  const recipients=draftRecipients(to,input.cc ?? current.cc);
+  const draft={...current,...recipients,subject,body,updatedAt:new Date().toISOString(),sendError:null};
+  if (draft.originalQuote && typeof input.includeOriginal==='boolean') draft.includeOriginal=input.includeOriginal;
   workspace.put('drafts',{...draft,status:'preparing_transfer'});emit();
   let remote;
   try {
-    remote=await save(draft,()=>workspace.put('drafts',{...draft,status:'saving_remote'}));
+    remote=await save({...draft,body:draftBodyWithOriginal(draft)},()=>workspace.put('drafts',{...draft,status:'saving_remote'}));
   } catch(error) {
     workspace.put('drafts',{...draft,status:error.code==='draft_save_unknown'?'save_unknown':'local',sendError:error.message});
     emit();throw error;
