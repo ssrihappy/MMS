@@ -14,7 +14,10 @@ export function createOAuth({ store, vault, port, fetcher = fetch, verify = (tok
   const credential = () => vault.get('openai');
   async function exchange(form) {
     const response = await fetcher(issuer + '/api/accounts/oauth/token', { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ ...form, resource }), signal: AbortSignal.timeout(20000) });
-    if (!response.ok) throw Error(`OpenAI OAuth 인증에 실패했습니다 (${response.status}). 다시 로그인해 주세요.`);
+    if (!response.ok) {
+      const result=await response.json().catch(()=>null);
+      throw Object.assign(Error(`OpenAI OAuth 인증에 실패했습니다 (${response.status}).`),{invalidGrant:result?.error==='invalid_grant'});
+    }
     const token = await response.json();
     if (typeof token.access_token !== 'string' || token.token_type?.toLowerCase() !== 'bearer' || !Number.isFinite(token.expires_in) || token.expires_in <= 0) throw Error('OpenAI 토큰 응답이 올바르지 않습니다.');
     return token;
@@ -91,11 +94,11 @@ export function createOAuth({ store, vault, port, fetcher = fetch, verify = (tok
           try {
             const token = await exchange({ grant_type: 'refresh_token', client_id: c.clientId, refresh_token: c.refreshToken });
             const granted = token.scope ? String(token.scope).split(/\s+/) : c.scopes;
-            if (!granted.includes(requiredScope)) throw Error('ChatGPT 플랜 사용 권한이 만료되었습니다.');
+            if (!granted.includes(requiredScope)) throw Object.assign(Error('ChatGPT 플랜 사용 권한이 만료되었습니다.'),{invalidGrant:true});
             if (generation !== started) throw Error('ChatGPT 연결이 해제되었습니다.');
             await vault.set('openai', { ...c, accessToken: token.access_token, refreshToken: token.refresh_token || c.refreshToken, idToken: token.id_token || c.idToken, scopes: granted, expiresAt: Date.now() + token.expires_in * 1000 });
             return token.access_token;
-          } catch (e) { lastError = e.message; if (generation === started) await vault.set('openai', null); throw e; }
+          } catch (e) { lastError = e.message; if (generation === started && e.invalidGrant) await vault.set('openai', null); throw e; }
           finally { refreshPromise = null; }
         })();
       }

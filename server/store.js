@@ -6,12 +6,15 @@ import { accountRecord, openAccountStore } from './account-store.js';
 import { join } from 'node:path';
 import { replyDates } from '../shared/schedule.js';
 const workKind=kind=>['notes','todos','drafts'].includes(kind.split('/').at(-1));
+const observedDate="julianday(coalesce(json_extract(value,'$.observedAt'),json_extract(value,'$.receivedAt'),json_extract(value,'$.sentAt')))";
+const mailKinds="(kind GLOB '*/threads' OR kind GLOB '*/sent')";
 export function createStore(dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(`${dir}/mms.sqlite`);
   // Rollback journals keep a commit atomic across the attached mail and settings databases.
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, value TEXT, PRIMARY KEY(kind,id));');
   db.exec('CREATE TABLE IF NOT EXISTS mail_originals (mailbox TEXT, thread_id TEXT, source BLOB NOT NULL, PRIMARY KEY(mailbox, thread_id))');
+  db.exec(`CREATE INDEX IF NOT EXISTS mail_observed ON records(kind,${observedDate}) WHERE ${mailKinds}`);
   const accounts=openAccountStore(db,dir);
   db.prepare('ATTACH DATABASE ? AS work').run(join(dir,'workspace.sqlite'));
   db.exec('PRAGMA work.secure_delete=ON; CREATE TABLE IF NOT EXISTS work.records(kind TEXT,id TEXT,value TEXT,PRIMARY KEY(kind,id))');
@@ -71,7 +74,7 @@ export function createStore(dir) {
   };
 }
 export function seed(store) {
- if (!store.get('settings','main')) store.put('settings',{id:'main',name:'사용자',budget:30,model:'',provider:'openai',replyHours:24,quietStart:19,quietEnd:8,briefTime:'08:30',draftFolder:'Drafts',syncDays:30});
+ if (!store.get('settings','main')) store.put('settings',{id:'main',name:'사용자',budget:30,model:'',provider:'openai',replyHours:24,quietStart:19,quietEnd:8,briefTime:'08:30',draftFolder:'Drafts',syncDays:14});
  if (store.get('meta','pop3-cleanup-v1')) return;
  store.db.exec('BEGIN IMMEDIATE');
  try {
@@ -98,9 +101,40 @@ export function markdown(todos){return periods.map(section=>`## ${section}\n`+to
 // Older browser imports have no verified owner and stay in their original namespace.
 export function mailboxStore(store, account) {
   const kindFor = kind => account ? 'pop3/' + account + '/' + kind : 'local/' + kind;
+  const sinceWhere=`FROM main.records WHERE kind=? AND ${mailKinds} AND ${observedDate} >= julianday(?)`;
   const personal = (kind, item) => ['todos', 'drafts'].includes(kind) && item && !item.threadId;
   return {
     ids: kind => store.ids(kindFor(kind)),
+    analysisMail(kind,since) {
+      const rows=store.db.prepare(`SELECT value ${sinceWhere}`)
+        .all(kindFor(kind),new Date(since).toISOString());
+      return rows.map(row=>JSON.parse(row.value));
+    },
+    hasAnalysisMail(kind,since) {
+      return !!store.db.prepare(`SELECT 1 ${sinceWhere} LIMIT 1`).get(kindFor(kind),new Date(since).toISOString());
+    },
+    openTodoMail(kind) {
+      // Only routing headers are needed to connect a new reply to an older open task.
+      const key=kind==='sent'?'$.sentId':'$.threadId';
+      return store.db.prepare(`SELECT id,json_extract(value,'$.subject') AS subject,
+        json_extract(value,'$.email') AS email,json_extract(value,'$.recipients') AS recipients,
+        json_extract(value,'$.messageId') AS messageId,json_extract(value,'$.replyToIds') AS replies
+        FROM main.records WHERE kind=? AND id IN (SELECT json_extract(value,?)
+        FROM work.records WHERE kind=? AND json_extract(value,'$.status')='open')`)
+        .all(kindFor(kind),key,kindFor('todos')).map(row=>({...row,recipients:JSON.parse(row.recipients || 'null'),
+          replyToIds:JSON.parse(row.replies || '[]')}));
+    },
+    sentStats() {
+      return store.db.prepare(`SELECT count(json_extract(value,'$.analysis')) AS analyzed,
+        count(*) FILTER (WHERE json_extract(value,'$.analysis.waiting')=1 AND json_extract(value,'$.dismissedAt') IS NULL
+        AND json_extract(value,'$.manualStatus') IS NOT 'done') AS waiting FROM main.records WHERE kind=?`).get(kindFor('sent'));
+    },
+    olderWaiting(since) {
+      return store.db.prepare(`SELECT value FROM main.records WHERE kind=? AND ${mailKinds} AND
+        ${observedDate}<julianday(?) AND json_extract(value,'$.analysis.waiting')=1 AND
+        json_extract(value,'$.dismissedAt') IS NULL AND json_extract(value,'$.manualStatus') IS NOT 'done'`)
+        .all(kindFor('sent'),new Date(since).toISOString()).map(row=>JSON.parse(row.value));
+    },
     originalIds:()=>store.db.prepare('SELECT thread_id FROM mail_originals WHERE mailbox=?').all(account).map(r=>r.thread_id),
     getOriginal(id) {
       const row = store.db.prepare('SELECT source FROM mail_originals WHERE mailbox=? AND thread_id=?').get(account, id);

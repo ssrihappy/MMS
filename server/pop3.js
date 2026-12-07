@@ -144,9 +144,9 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
       store.put('meta',history);
     });
   }
-  if (history.inboxSince!=null && !history.snapshots?.[protocol]) {
+  if (protocol==='pop3' && !history.snapshots?.[protocol]) {
     store.transaction(()=>{
-      for (const {id} of all) store.put('pop3-initial',{id});
+      for (const {id} of all) if (!store.get('pop3-seen',id)) store.put('pop3-initial',{id});
       store.put('meta',{...history,snapshots:{...history.snapshots,[protocol]:true}});
     });
   }
@@ -155,20 +155,25 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
   const pending=all.filter(item=>!known.has(item.id));
   let added = 0;
   const batch=pending.slice(0,limit);
-  for (const { number, id } of batch) {
+  for (const { number, id, initialCutoff } of batch) {
     let source,mail,identity;
     if (initial.has(id) || box.source==='imap') {
       const header=await box.headers(number);
+      if (header===false) continue; // IMAP UID expunged after SEARCH.
       if (!header) source=await box.read(number);
       mail=await parseOriginal(header || source);
       if (mail.messageId) identity='message:'+mail.messageId;
-      const stamp=deliveryDate(mail)?.getTime();
-      if ((identity && store.get('pop3-seen',identity)) || (initial.has(id) && (!Number.isFinite(stamp) || stamp<history.inboxSince))) {
+      const stamp=(box.deliveryDate?.(number) || deliveryDate(mail))?.getTime();
+      if ((identity && store.get('pop3-seen',identity)) || ((initial.has(id) || initialCutoff!=null) && (!Number.isFinite(stamp) || stamp<(initialCutoff ?? history.inboxSince)))) {
         store.transaction(()=>{store.put('pop3-seen',{id});store.remove('pop3-initial',id);});
         continue;
       }
     }
-    if (!source) {source=await box.read(number);mail=await parseOriginal(source);}
+    if (!source) {
+      source=await box.read(number);
+      if (source===false) continue;
+      mail=await parseOriginal(source);
+    }
     identity=mail.messageId?'message:'+mail.messageId:null;
     if (identity && store.get('pop3-seen',identity)) {
       store.transaction(()=>{store.put('pop3-seen',{id});store.remove('pop3-initial',id);});
@@ -180,14 +185,14 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
       .filter(value => value.address).map(({name,address}) => ({name, address}));
     const recipients = { to: addresses('to'), cc: addresses('cc') };
     const includesAccount = field => recipients[field].some(x => x.address.toLowerCase() === account);
-    const received = deliveryDate(mail);
+    const received = box.deliveryDate?.(number) || deliveryDate(mail);
     const date = received instanceof Date && Number.isFinite(received.getTime()) ? received : new Date();
     const quote = body.split(/\r?\n/).find(line => /회신|부탁|요청/.test(line))?.slice(0, 300) || '';
     const thread = { id, subject: headers.get('subject') || '(제목 없음)', sender: from.name || from.address || '발신자 미상',
       email: from.address || '', org: '', body, summary: quote || body.slice(0, 160), quote,
       category: quote ? '회신 필요' : '참고', classificationPending:true, priority: 'P3', role: includesAccount('to') ? 'To' : includesAccount('cc') ? 'CC' : '미확인',
       state: 'open', tag: '받은메일', receivedAt: date.toISOString(), time: date.toLocaleString('ko-KR'),
-      source: box.source || 'pop3', recipients, importedAt: new Date().toISOString(), analysis: '본문 규칙 분류', messageId: headers.get('message-id') || null,
+      source: box.source || 'pop3', recipients, observedAt:new Date().toISOString(), importedAt: new Date(now).toISOString(), analysis: '본문 규칙 분류', messageId: headers.get('message-id') || null,
       replyToIds:[mail.inReplyTo,...[mail.references || []].flat()].filter(Boolean),attachments: attachmentsOf(mail) };
     store.transaction(() => {
       store.putOriginal(id, source);

@@ -1,9 +1,12 @@
+import {initializeMailHistory} from './mail-history.js';
 import {taskConfig} from '../shared/ai-tasks.js';
 
 export async function classifyInbox(workspace,ai,settings) {
   const config=taskConfig(settings,'classification');
   if (!config.model || !ai.available(config)) return;
-  const pending=workspace.list('threads').filter(t=>t.classificationPending).slice(0,settings.maxSyncMessages);
+  const start=Date.now(), checkpoint=workspace.get('meta','classification-clock');
+  const since=checkpoint?.through ?? initializeMailHistory(workspace,start).reviewSince;
+  const pending=workspace.analysisMail('threads',since).filter(t=>t.classificationPending).slice(0,settings.maxSyncMessages);
   for (let start=0;start<pending.length;start+=6) {
     const batch=pending.slice(start,start+6);
     const messages=batch.map((t,n)=>({n,subject:t.subject,from:t.email,role:t.role,body:t.body.slice(0,3500)}));
@@ -18,4 +21,5 @@ export async function classifyInbox(workspace,ai,settings) {
       }
     });
   }
+  if (pending.length<settings.maxSyncMessages) workspace.put('meta',{id:'classification-clock',through:start});
 }

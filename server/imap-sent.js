@@ -1,3 +1,4 @@
+import {imapBatch} from './imap-cursor.js';
 import { parseOriginal } from './pop3.js';
 
 function bodyParts(node) {
@@ -14,12 +15,13 @@ export async function findSentFolder(client) {
   return sent;
 }
 
-export async function readSentFolder(client,account,config,known,knownMessages=new Set(),persist) {
+export async function readSentFolder(client,account,config,known,knownMessages=new Set(),persist,workspace) {
   const sent=await findSentFolder(client);
   const box=await client.mailboxOpen(sent.path,{readOnly:true});
   const key=uid=>JSON.stringify([sent.path,String(box.uidValidity),uid]);
   const since=new Date(config.since ?? Date.now()-config.syncDays*86400000);
-  const uids=await client.search({since},{uid:true});
+  const batch=workspace && await imapBatch(client,workspace,sent.path,box,Number(config.initialSince ?? since),config.maxSyncMessages,config.checkedAt);
+  const uids=batch?batch.uids:await client.search({since},{uid:true});
   if (!Array.isArray(uids)) throw Error('IMAP 메일 목록을 읽지 못했습니다.');
   const pending=uids.filter(uid=>!known.has(key(uid))).sort((a,b)=>b-a);
   const result=[];
@@ -27,9 +29,9 @@ export async function readSentFolder(client,account,config,known,knownMessages=n
     const rows=await client.fetchAll(pending.slice(offset,offset+50),{envelope:true,bodyStructure:true,internalDate:true},{uid:true});
     for (const row of rows.sort((a,b)=>b.uid-a.uid)) {
       const env=row.envelope;
-      if (!env) continue;
+      if (!env) throw Error('보낸 메일 정보를 읽지 못했습니다.');
       const stamp=new Date(env.date || row.internalDate);
-      if (!Number.isFinite(stamp.getTime()) || stamp<since) continue;
+      if (!Number.isFinite(stamp.getTime()) || (batch ? batch.initial && new Date(row.internalDate || stamp)<batch.cutoff : stamp<since)) continue;
       const identity={imapId:key(row.uid),messageId:env.messageId || null};
       if (identity.messageId && knownMessages.has(identity.messageId)) {
         persist?.(identity);
@@ -55,17 +57,22 @@ export async function readSentFolder(client,account,config,known,knownMessages=n
       if (result.length>=config.maxSyncMessages) break;
     }
   }
+  batch?.commit();
   return result;
 }
 
 export function sentCollector({account,webmail,readImap}) {
-  return async (config,saved,interactive,_background,persist)=>{
-    const messages=new Set(saved.map(m=>m.messageId).filter(Boolean));
+  return async (config,workspace,interactive,_background,persist)=>{
+    function seen(key) {
+      const added=new Set();
+      return {has:id=>added.has(id) || !!workspace.get('sent-seen',key+':'+id),add:id=>added.add(id)};
+    }
+    const messages=seen('messageId');
     if (interactive && webmail) {
-      const rows=await webmail.collectSent(config,account,new Set(saved.map(m=>m.webId).filter(Boolean)),true,messages,persist);
+      const rows=await webmail.collectSent(config,account,seen('webId'),true,messages,persist);
       return {messages:rows,method:'웹메일'};
     }
-    const rows=await readImap(config,new Set(saved.map(m=>m.imapId).filter(Boolean)),messages,persist);
+    const rows=await readImap(config,seen('imapId'),messages,persist);
     return {messages:rows,method:'IMAP'};
   };
 }

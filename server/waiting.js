@@ -2,7 +2,7 @@ import {mailPollMs} from '../shared/mail-poll.js';
 import {taskConfig} from '../shared/ai-tasks.js';
 import { createHash } from 'node:crypto';
 import { dateKey, validDate } from '../shared/schedule.js';
-import { initializeMailHistory,previousSent,rememberSent } from './mail-history.js';
+import { initialMailWindow,initializeMailHistory,previousSent,rememberSent } from './mail-history.js';
 
 const instructions = `보낸 메일에서 상대에게 요청한 답변·승인·자료가 아직 필요한지 판단하세요.
 단순 공지, 감사, 전달, 인용된 과거 요청은 제외하세요. 관련 수신 메일은 실제 답변인지 내용으로 확인하세요.
@@ -31,7 +31,7 @@ export function recordSent(workspace, mail) {
   if (draft) {mail={...mail,draftId:draft.id};workspace.remove('drafts',draft.id);}
   const id=match?.id || digest(mail.messageId || (mail.webId ? 'web:'+mail.webId : mail.imapId ? 'imap:'+mail.imapId : 'draft:'+mail.draftId));
   rememberSent(workspace,mail,id);
-  return workspace.put('sent',{...match,...mail,id,messageId:mail.messageId || match?.messageId || null});
+  return workspace.put('sent',{...match,...mail,observedAt:match?.observedAt ?? (match?match.sentAt:new Date().toISOString()),id,messageId:mail.messageId || match?.messageId || null});
 }
 
 export function archiveSentDraft(workspace,draft) {
@@ -65,7 +65,7 @@ function readResults(output, count) {
 
 const completedRetentionMs=24*60*60*1000;
 
-export function createWaiting({workspace,account,collectSent,ai,emit,inboxThreads=()=>workspace.list('threads'),now=Date.now}) {
+export function createWaiting({workspace,account,collectSent,ai,emit,inboxThreads=since=>workspace.analysisMail('threads',since),now=Date.now}) {
   const history=account && initializeMailHistory(workspace,now());
   workspace.transaction(()=>{
     for (const d of workspace.list('drafts')) if (d.status==='sent' && d.sentFrom===account) archiveSentDraft(workspace,d);
@@ -78,7 +78,7 @@ export function createWaiting({workspace,account,collectSent,ai,emit,inboxThread
   });
   const sync=workspace.get('meta','sent-sync');
   const state={running:false,collecting:false,sourceError:null,error:null,lastAt:sync?.lastAt || null,method:sync?.method || (sync?.lastAt?'웹메일':null),
-    analyzed:workspace.list('sent').filter(m=>m.analysis).length};
+    analyzed:workspace.sentStats().analyzed};
   let lastAttempt=sync?.attemptedAt ?? (sync?.lastAt ? Date.parse(sync.lastAt) : null);
   const due=()=>lastAttempt===null || now()-lastAttempt>=mailPollMs;
   function listAll(includeAll=false) {
@@ -106,21 +106,18 @@ export function createWaiting({workspace,account,collectSent,ai,emit,inboxThread
   async function collect(config,interactive,background) {
     // An expired web session must not prevent processing mail already sent from MMS.
     try {
-      const saved=workspace.list('sent-seen');
       const start=now();
       const last=workspace.get('meta','sent-sync');
       lastAttempt=start;
       workspace.put('meta',{...last,id:'sent-sync',attemptedAt:start});
-      const windowStart=start-(config.syncDays || 30)*86400000;
-      const since=last?.coveredAt
-        ? Math.max(history.sentSince ?? -Infinity,Math.min(windowStart,last.coveredAt))
-        : history.sentSince ?? windowStart;
+      const initialSince=history.sentSince;
+      const since=Math.max(initialSince,last?.coveredAt ?? initialSince);
       const committed=new Set();
       const persist=mail=>{
         workspace.transaction(()=>recordSent(workspace,mail));
         committed.add(mail);
       };
-      const {messages,method}=await collectSent({...config,since},saved,interactive,background,persist);
+      const {messages,method}=await collectSent({...config,since,initialSince,checkedAt:start},workspace,interactive,background,persist);
       workspace.transaction(()=>{
         for (const item of messages) if (!committed.has(item)) recordSent(workspace,item);
         state.lastAt=new Date(now()).toISOString();
@@ -160,15 +157,23 @@ export function createWaiting({workspace,account,collectSent,ai,emit,inboxThread
     Object.assign(state,{running:true,error:null}); emit();
     try {
       await syncSent(config,interactive,background,force);
-      const inbox=inboxThreads(), pending=[];
-      for (const sent of workspace.list('sent').sort((a,b)=>b.sentAt.localeCompare(a.sentAt))) {
+      const previous=workspace.get('meta','waiting-analysis');
+      const started=now();
+      const since=Math.max(history.reviewSince,Math.min(started-initialMailWindow,previous?.checkedAt ?? history.reviewSince));
+      if (background && previous && !workspace.hasAnalysisMail('threads',previous.checkedAt) &&
+          !workspace.hasAnalysisMail('sent',previous.checkedAt)) return {count:workspace.sentStats().waiting};
+      const inbox=inboxThreads(since), pending=[];
+      const freshInbox=inbox.filter(mail=>Date.parse(mail.observedAt || mail.receivedAt)>=(previous?.checkedAt ?? history.reviewSince));
+      const sentMail=workspace.analysisMail('sent',since);
+      if (freshInbox.length) sentMail.push(...workspace.olderWaiting(since).filter(mail=>relatedReplies(mail,freshInbox).length));
+      for (const sent of sentMail.sort((a,b)=>b.sentAt.localeCompare(a.sentAt))) {
         if (sent.dismissedAt) continue;
         const replies=relatedReplies(sent,inbox);
         const version=digest(JSON.stringify([sent.body,sent.recipients,replies.map(t=>[t.id,t.body])]));
         if (sent.version!==version) pending.push({sent,replies,version});
       }
       if (pending.length && !ai.available(config)) {
-        if (background) return {count:list().length};
+        if (background) return {count:workspace.sentStats().waiting};
         throw Error('설정에서 회신을 분석할 AI를 연결해 주세요.');
       }
       for (let start=0;start<pending.length;start+=3) {
@@ -182,9 +187,10 @@ export function createWaiting({workspace,account,collectSent,ai,emit,inboxThread
         }));
         emit();
       }
+      workspace.put('meta',{id:'waiting-analysis',checkedAt:started});
     } catch (error) { state.error=error.message; throw error; }
-    finally { state.running=false; state.analyzed=workspace.list('sent').filter(m=>m.analysis).length; emit(); }
-    return {count:list().length};
+    finally { state.running=false; state.analyzed=workspace.sentStats().analyzed; emit(); }
+    return {count:workspace.sentStats().waiting};
   }
   function updateStatus(ids,status) {
     if (!['done','auto','dismissed'].includes(status)) throw Error('보낸 메일 상태를 확인해 주세요.');

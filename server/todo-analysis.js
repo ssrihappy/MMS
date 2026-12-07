@@ -1,4 +1,5 @@
-import {taskConfig} from '../shared/ai-tasks.js';
+import {initializeMailHistory} from './mail-history.js';
+import {aiProviders,taskConfig} from '../shared/ai-tasks.js';
 import { periods } from '../shared/todos.js';
 import { validDate,validTime } from '../shared/schedule.js';
 import { analysisKeys,todoConversations,mailForAnalysis } from './todo-conversations.js';
@@ -65,6 +66,7 @@ export function recordTodoAnalysis(workspace, thread, model) {
 
 export function createTodoAnalysis({ workspace, account, ai, emit, settings: currentSettings, prepare, roles, now=Date.now }) {
   const hour=3600000;
+  const history=account && initializeMailHistory(workspace,now());
   const clock=workspace.get('meta','todo-clock') || {id:'todo-clock',nextAt:now()+hour};
   if (account) workspace.put('meta',clock);
   const state = { running:false, processed:0, total:0, added:0, error:null, warning:null, nextAt:clock.nextAt, lastAt:clock.lastAt };
@@ -79,7 +81,12 @@ export function createTodoAnalysis({ workspace, account, ai, emit, settings: cur
   }
 
   function tick() {
-    if (!account || state.running || now()<state.nextAt) return;
+    if (!account || state.running) return;
+    if (now()<state.nextAt) {
+      if (!state.needsAI) return;
+      const config=taskConfig(currentSettings(),'other');
+      if (!config.model || !ai.available(config)) return;
+    }
     return analyze(currentSettings()).catch(()=>{});
   }
 
@@ -87,18 +94,25 @@ export function createTodoAnalysis({ workspace, account, ai, emit, settings: cur
     settings=taskConfig(settings,'other');
     if (state.running) throw Object.assign(Error('할 일 분석이 이미 진행 중입니다.'), {status: 409});
     if (!account) throw Error('설정에서 메일 계정으로 로그인해 주세요.');
-    Object.assign(state,{running:true,error:null,warning:null,total:0,processed:0,added:0});
+    Object.assign(state,{running:true,error:null,warning:null,needsAI:false,total:0,processed:0,added:0});
     emit();
     try {
       if (prepare) state.warning=await prepare(settings);
-      const pending=todoConversations(workspace,account,roles?.());
+      const start=now(), active=roles?.() ?? {receive:true,send:true};
+      const since={receive:clock.receiveThrough ?? history.reviewSince,send:clock.sendThrough ?? history.reviewSince};
+      const pending=todoConversations(workspace,account,active,since,start);
       const legacy=workspace.list('todos').filter(t=>t.status==='open' && t.source==='ai' && !t.kind &&
-        !t.scheduleEdited && t.threadId && workspace.get('threads',t.threadId));
-      if (!pending.length && !legacy.length) return {processed:0, added:0};
+        !t.scheduleEdited && active.receive && t.threadId && Date.parse(workspace.get('threads',t.threadId)?.receivedAt)>=since.receive);
+
       const model = settings[settings.provider + 'Model'];
       state.total=pending.reduce((n,g)=>n+g.sources.length,legacy.length);
       emit();
-      if (!model || !ai.available(settings)) throw Error('설정 및 연결에서 AI 계정을 연결하고 사용할 모델을 선택해 주세요.');
+      if (state.total && (!model || !ai.available(settings))) {
+        state.needsAI=true;
+        const provider=aiProviders[settings.provider];
+        throw Error(model ? provider+' 연결을 확인해 주세요. 연결되면 할 일 분석을 다시 시작합니다.' :
+          '설정 및 연결에서 할 일 분석에 사용할 '+provider+' 모델을 선택해 주세요.');
+      }
       for (const batch of batches(pending)) {
         const todos=workspace.list('todos');
         const messages=batch.map((g,i)=>{
@@ -154,6 +168,8 @@ export function createTodoAnalysis({ workspace, account, ai, emit, settings: cur
         }));
         state.processed+=batch.length;emit();
       }
+      if (active.receive) clock.receiveThrough=start;
+      if (active.send) clock.sendThrough=start;
       return { processed: state.processed, added: state.added };
     } catch (error) {
       state.error = error.message;

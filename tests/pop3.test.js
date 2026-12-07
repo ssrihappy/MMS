@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { withMailbox, importMailbox } from '../server/pop3.js';
 import { createStore, mailboxStore, seed } from '../server/store.js';
 
-test('first sync covers the previous calendar month and remembers deleted and excluded UIDLs across restarts', async()=>{
+test('first sync covers the previous two weeks and remembers deleted and excluded UIDLs across restarts', async()=>{
   const dir=mkdtempSync(join(tmpdir(),'mms-pop-history-')),account='owner@example.test';
-  const started=new Date(2024,2,31,12).getTime(),boundary=new Date(2024,1,29,12).getTime();
+  const started=new Date(2024,2,31,12).getTime(),boundary=started-14*86400000;
   const dates=[boundary,boundary-1000,started], reads=[], headers=[];
   const mime=n=>Buffer.from('Date: '+new Date(dates[n-1]).toUTCString()+'\r\nSubject: Test '+n+'\r\n\r\nbody');
   const box={list:async()=>dates.map((_,i)=>({number:i+1,uid:'uid-'+(i+1)})).reverse(),
