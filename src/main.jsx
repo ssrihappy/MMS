@@ -10,6 +10,7 @@ import { checklistTodos, needsReply } from '../shared/briefing.js';
 import MailTodoList from './MailTodoList.jsx';
 import DraftEditor from './DraftEditor.jsx';
 import DraftLanguageSelect from './DraftLanguageSelect.jsx';
+import { observeInbox } from './mail-notifications.js';
 import SettingsPage from './SettingsPage.jsx';
 import React,{useState,useEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -36,7 +37,17 @@ function App(){
    }
  },[data,page,selected]);
  const reload=()=>api('/state').then(setData).catch(e=>setError(e.message));
- useEffect(()=>{reload();const e=new EventSource('/api/events');e.onmessage=reload;return()=>e.close();},[]);
+ const arrivals=useRef(new Map());
+ useEffect(()=>{
+   if (data) observeInbox(arrivals.current,data).catch(e=>setError(e.message));
+ },[data]);
+ useEffect(()=>{
+   reload();
+   const events=new EventSource('/api/events');
+   events.onopen=reload;
+   events.onmessage=reload;
+   return ()=>events.close();
+ },[]);
  useEffect(()=>{if(toast){const t=setTimeout(()=>setToast(''),4500);return()=>clearTimeout(t);}},[toast]);
  async function run(fn,message){setBusy(true);setError('');try{const result=await fn();await reload();if(message)setToast(message);return result;}catch(e){setError(e.message);}finally{setBusy(false);}}
  const detailHeading=useRef(null);
@@ -95,7 +106,7 @@ function App(){
  return <div className="shell">
   <aside className="sidebar"><a className="brand" href="?view=home" aria-label="MMS 홈" aria-current={page==='home'?'page':undefined} onClick={e=>{if(!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey){e.preventDefault();go('home')}}}><span className="brandmark"><Mail size={23}/></span><span>MMS<small>My Mail Secretary</small></span></a><button disabled={!!data.mailAccounts.length && !data.sendAccount} title={data.mailAccounts.length && !data.sendAccount?'설정에서 발신 계정을 선택해 주세요.':undefined} className="compose-btn" onClick={()=>setCompose({})}><Plus size={18}/>새 초안 작성</button><div className="nav-caption">워크스페이스</div><nav>{nav.map(([id,label,Icon])=><button key={id} aria-label={label} title={label} className={page===id?'nav-item active':'nav-item'} onClick={()=>go(id)}><Icon size={18}/><span>{label}</span>{counts[id]>0&&<small>{counts[id]}</small>}</button>)}</nav><div className="sidebar-bottom"><div className="local-status"><span className="status-dot"/><b>나만의 로컬 워크스페이스</b><p>{data.mailAccounts.length>1?'메일 계정 '+data.mailAccounts.length+'개':data.mailAccounts[0]?.email || '메일 계정 미연결'}</p></div><button className={'nav-item '+(page==='settings'?'active':'')} onClick={()=>go('settings')}><Settings size={18}/>설정 및 연결</button><button type="button" aria-label="계정 이름 변경" onClick={()=>setRename(data.settings.name)} className="profile"><span className="avatar blue">{data.settings.name[0]}</span><div><b>{data.settings.name}</b><small>개인 워크스페이스</small></div><PenLine size={16}/></button></div></aside>
   <div className="workspace"><header className="topbar"><div className="breadcrumb">워크스페이스<ChevronRight size={14}/><strong>{labels[page]||'설정 및 연결'}</strong></div><div className="top-actions"><span className="local-chip"><span className="status-dot"/>로컬 저장</span><span className="avatar tiny">{data.settings.name[0]}</span></div></header>
-  <main>{page==='home'?<HomePage go={go}/>:<div className="page-heading"><div><div className="date-line">{new Date().toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'long'})}</div><h1>{page==='today'?`${data.settings.name}님, ${replies ? `회신할 메일이 ${replies}건 있어요.` : '고생하셨어요!'}`:labels[page]||'설정 및 연결'}</h1><p>{page==='today'?data.greeting?.message:repository?'장기보관한 메일을 다시 열어 본문과 첨부파일을 확인하세요.':page==='todos'?'메일에서 시작된 일을 나만의 체크리스트로 관리하세요.':page==='calendar'?'날짜별 할 일, 미팅, 회신 기한을 확인하세요.':page==='waiting'?'보낸 메일에서 요청한 내용과 받은 답장을 함께 확인합니다.':page==='drafts'?'저장한 초안의 받는 사람과 내용을 확인하고 메일을 발송하세요.':page==='notes'?'생각과 업무 맥락을 Markdown으로 기록하세요.':'메일과 AI를 연결하고 나에게 맞는 업무 환경을 설정하세요.'}{page==='today' && data.greeting?.weatherCity && <> · <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">{data.greeting.weatherCity} 날씨 · Open-Meteo</a></>}</p></div>{page==='today'&&<button className="button" disabled={busy||data.sync.running} onClick={()=>data.mailAccounts.some(a=>a.receive && a.connected)?run(()=>api('/mail/sync','POST'),'메일 동기화가 완료되었습니다.'):go('settings')}><RefreshCw size={15} className={data.sync.running?'spin':''}/>{data.sync.running?'동기화 중':data.mailAccounts.some(a=>a.receive && a.connected)?'메일 동기화':'수신 계정 설정'}</button>}</div>}
+  <main>{page==='home'?<HomePage go={go}/>:<div className="page-heading"><div><div className="date-line">{new Date().toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'long'})}</div><h1>{page==='today'?`${data.settings.name}님, ${replies ? `회신할 메일이 ${replies}건 있어요.` : '고생하셨어요!'}`:labels[page]||'설정 및 연결'}</h1><p hidden={page==='today'}>{page==='today'?null:repository?'장기보관한 메일을 다시 열어 본문과 첨부파일을 확인하세요.':page==='todos'?'메일에서 시작된 일을 나만의 체크리스트로 관리하세요.':page==='calendar'?'날짜별 할 일, 미팅, 회신 기한을 확인하세요.':page==='waiting'?'보낸 메일에서 요청한 내용과 받은 답장을 함께 확인합니다.':page==='drafts'?'저장한 초안의 받는 사람과 내용을 확인하고 메일을 발송하세요.':page==='notes'?'생각과 업무 맥락을 Markdown으로 기록하세요.':'메일과 AI를 연결하고 나에게 맞는 업무 환경을 설정하세요.'}</p></div>{page==='today'&&<button className="button" disabled={busy||data.sync.running} onClick={()=>data.mailAccounts.some(a=>a.receive && a.connected)?run(()=>api('/mail/sync','POST'),'메일 동기화가 완료되었습니다.'):go('settings')}><RefreshCw size={15} className={data.sync.running?'spin':''}/>{data.sync.running?'동기화 중':data.mailAccounts.some(a=>a.receive && a.connected)?'메일 동기화':'수신 계정 설정'}</button>}</div>}
   {error&&<div role="alert" className="error-banner">{error}<button aria-label="오류 닫기" onClick={()=>setError('')}><X size={16}/></button></div>}
   {page==='today'&&<><section className="briefing"><div className="brief-intro"><div className="brief-icon"><Sparkles size={23}/></div><h2>오늘의 포커스</h2><p>{active.filter(t=>t.priority==='P1').length?<>우선 처리할 메일 <b>{active.filter(t=>t.priority==='P1').length}건</b>이 있어요.<br/>기한이 가까운 일부터 확인해 보세요.</>:<>급한 메일을 모두 처리했어요.<br/>남은 일을 차분히 확인해 보세요.</>}</p><div className="focus-actions"><button onClick={()=>briefingFilter('회신 필요')}>회신할 메일 확인<ArrowUpRight size={16}/></button>
     <button className="analyze-todos" onClick={analyzeTodos} disabled={busy||data.todoAnalysis.running}
