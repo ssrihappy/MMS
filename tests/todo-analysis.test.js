@@ -89,17 +89,18 @@ test('upgrading a mailbox ignores old work, retries the assigned AI, and imports
   const db=createStore(mkdtempSync(join(tmpdir(),'mms-todo-window-')));
   const account='owner@example.test', workspace=mailboxStore(db,account);
   let time=Date.UTC(2026,11,7,10),connected=false;
-  const boundary=time-14*86400000, calls=[];
+  const boundary=time-14*86400000, calls=[],related=[];
   const settings={provider:'strata',aiAssignments:{other:'openai'},openaiModel:'chosen'};
   const ai={available:config=>connected && config.model==='chosen',async text(config,prompt,{messages}){
     calls.push(messages.flatMap(m=>m.newMessages.map(x=>x.subject)));
+    related.push(...messages.filter(m=>m.subject==='late').flatMap(m=>m.existingTasks.map(t=>t.id)));
     return JSON.stringify({messages:messages.map(m=>({n:m.n,tasks:[]}))});
   }};
   const make=()=>createTodoAnalysis({workspace,account,ai,emit(){},settings:()=>settings,now:()=>time});
   try {
     workspace.put('meta',{id:'mail-import-history',inboxSince:null,sentSince:null});
     for (const [id,stamp] of [['old',boundary-1],['edge',boundary]]) {
-      workspace.put('threads',{id,receivedAt:new Date(stamp).toISOString(),subject:id,body:id});
+      workspace.put('threads',{id,messageId:'<'+id+'>',receivedAt:new Date(stamp).toISOString(),subject:id,body:id});
       workspace.put('sent',{id,sentAt:new Date(stamp).toISOString(),subject:'sent '+id,body:id,recipients:[]});
     }
     workspace.put('todos',{id:'keep',threadId:'old',source:'ai',status:'open',text:'existing'});
@@ -108,10 +109,11 @@ test('upgrading a mailbox ignores old work, retries the assigned AI, and imports
     connected=true;await service.tick();
     assert.deepEqual(calls.flat().sort(),['edge','sent edge']);
     time+=3600000;
-    workspace.put('threads',{id:'late',receivedAt:new Date(boundary-86400000).toISOString(),
+    workspace.put('threads',{id:'late',replyToIds:['<old>'],receivedAt:new Date(boundary-86400000).toISOString(),
       observedAt:new Date(time).toISOString(),subject:'late',body:'late'});
     await make().analyze(settings);await make().analyze(settings);
     assert.deepEqual(calls.flat().sort(),['edge','late','sent edge']);
     assert.equal(workspace.get('todos','keep').status,'open');
+    assert.deepEqual(related,['keep']);
   } finally { db.db.close(); }
 });

@@ -23,16 +23,19 @@ export async function withImap(provider,email,password,operation) {
 export async function importImapInbox(client,workspace,email,limit) {
   const box=await client.mailboxOpen('INBOX',{readOnly:true});
   const {inboxSince}=initializeMailHistory(workspace);
+  const deliveryDates=new Map();
   async function fetchPart(uid,field) {
-    const message=await client.fetchOne(uid,{[field]:true},{uid:true});
+    const fields=field==='headers'?{headers:true,internalDate:true}:{source:true};
+    const message=await client.fetchOne(uid,fields,{uid:true});
     if (message===false) return false;
     if (!message?.[field]) throw Error('메일 원문을 읽지 못했습니다. 다시 동기화해 주세요.');
+    if (field==='headers' && message.internalDate) deliveryDates.set(uid,message.internalDate);
     return message[field];
   }
   const batch=await imapBatch(client,workspace,'INBOX',box,inboxSince,limit);
   const result=await importMailbox({source:'imap',list:async()=>batch.uids.map(number=>({
     number,uid:'imap:'+box.uidValidity+':'+number,initialCutoff:batch.initial?batch.cutoff:null
-  })),headers:uid=>fetchPart(uid,'headers'),read:uid=>fetchPart(uid,'source')},workspace,email,limit);
+  })),deliveryDate:uid=>deliveryDates.get(uid),headers:uid=>fetchPart(uid,'headers'),read:uid=>fetchPart(uid,'source')},workspace,email,limit);
   batch.commit();
   return {...result,remaining:batch.remaining};
 }

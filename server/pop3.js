@@ -163,7 +163,7 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
       if (!header) source=await box.read(number);
       mail=await parseOriginal(header || source);
       if (mail.messageId) identity='message:'+mail.messageId;
-      const stamp=deliveryDate(mail)?.getTime();
+      const stamp=(box.deliveryDate?.(number) || deliveryDate(mail))?.getTime();
       if ((identity && store.get('pop3-seen',identity)) || ((initial.has(id) || initialCutoff!=null) && (!Number.isFinite(stamp) || stamp<(initialCutoff ?? history.inboxSince)))) {
         store.transaction(()=>{store.put('pop3-seen',{id});store.remove('pop3-initial',id);});
         continue;
@@ -185,7 +185,7 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
       .filter(value => value.address).map(({name,address}) => ({name, address}));
     const recipients = { to: addresses('to'), cc: addresses('cc') };
     const includesAccount = field => recipients[field].some(x => x.address.toLowerCase() === account);
-    const received = deliveryDate(mail);
+    const received = box.deliveryDate?.(number) || deliveryDate(mail);
     const date = received instanceof Date && Number.isFinite(received.getTime()) ? received : new Date();
     const quote = body.split(/\r?\n/).find(line => /회신|부탁|요청/.test(line))?.slice(0, 300) || '';
     const thread = { id, subject: headers.get('subject') || '(제목 없음)', sender: from.name || from.address || '발신자 미상',

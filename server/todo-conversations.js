@@ -15,6 +15,14 @@ export function todoConversations(workspace,account,{receive=true,send=true}={},
     id:'sent:'+sent.id,sentId:sent.id,direction:'sent',email:account,receivedAt:sent.sentAt,observedAt:sent.observedAt,
     recipients:sent.recipients,subject:sent.subject,body:sent.body,messageId:sent.messageId,replyToIds:sent.replyToIds
   });
+  const loaded=new Set(mails.map(mail=>mail.id));
+  for (const [kind,active] of [['threads',receive],['sent',send]]) {
+    if (!active) continue;
+    for (const row of workspace.openTodoMail(kind)) {
+      const id=kind==='sent'?'sent:'+row.id:row.id;
+      if (!loaded.has(id)) mails.push({...row,id,sentId:kind==='sent'?row.id:null,taskLink:true,receivedAt:''});
+    }
+  }
   const parents=mails.map((_,i)=>i);
   function root(i) {
     while (parents[i]!==i) { parents[i]=parents[parents[i]]; i=parents[i]; }
@@ -43,6 +51,7 @@ export function todoConversations(workspace,account,{receive=true,send=true}={},
     group.sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt) || a.id.localeCompare(b.id));
     const seen=new Set(), fresh=[];
     for (const m of group) {
+      if (m.taskLink) continue;
       const keys=analysisKeys(m);
       if (keys.some(key=>seen.has(key))) continue;
       keys.forEach(key=>seen.add(key));
@@ -55,7 +64,7 @@ export function todoConversations(workspace,account,{receive=true,send=true}={},
     const mailIds=new Set(group.map(m=>m.id));
     for (let i=0;i<fresh.length;i+=5) {
       const sources=fresh.slice(i,i+5);
-      const context=group.filter(m=>!sources.includes(m)).slice(0,5);
+      const context=group.filter(m=>!m.taskLink && !sources.includes(m)).slice(0,5);
       pending.push({latest:sources[0],sources,context,mailIds});
     }
   }

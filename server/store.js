@@ -113,6 +113,17 @@ export function mailboxStore(store, account) {
     hasAnalysisMail(kind,since) {
       return !!store.db.prepare(`SELECT 1 ${sinceWhere} LIMIT 1`).get(kindFor(kind),new Date(since).toISOString());
     },
+    openTodoMail(kind) {
+      // Only routing headers are needed to connect a new reply to an older open task.
+      const key=kind==='sent'?'$.sentId':'$.threadId';
+      return store.db.prepare(`SELECT id,json_extract(value,'$.subject') AS subject,
+        json_extract(value,'$.email') AS email,json_extract(value,'$.recipients') AS recipients,
+        json_extract(value,'$.messageId') AS messageId,json_extract(value,'$.replyToIds') AS replies
+        FROM main.records WHERE kind=? AND id IN (SELECT json_extract(value,?)
+        FROM work.records WHERE kind=? AND json_extract(value,'$.status')='open')`)
+        .all(kindFor(kind),key,kindFor('todos')).map(row=>({...row,recipients:JSON.parse(row.recipients || 'null'),
+          replyToIds:JSON.parse(row.replies || '[]')}));
+    },
     sentStats() {
       return store.db.prepare(`SELECT count(json_extract(value,'$.analysis')) AS analyzed,
         count(*) FILTER (WHERE json_extract(value,'$.analysis.waiting')=1 AND json_extract(value,'$.dismissedAt') IS NULL

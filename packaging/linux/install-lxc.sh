@@ -20,7 +20,7 @@ case "$(uname -m)" in
     aarch64|arm64) arch=arm64; node_sha=2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b ;;
     *) die "The system installer supports x86_64 and arm64. Use the npm package with a compatible Node.js on other architectures." ;;
 esac
-package_sha=cde4869699ff18bbb9e88d34a2953b07d4fa71ac91eb2a46b2d9ad6bb85b761d
+package_sha=4a6c514ae839dcea9a48fea3cc509030cbf8f71e4dc549ccd4ff1ba40a9fdbff
 base=/opt/mms-lxc
 release="$base/mms-$version-node-$node_version-$arch"
 service=mms-lxc.service

@@ -5,7 +5,7 @@ export async function imapBatch(client,workspace,folder,box,since,limit,now=Date
   const id='imap-cursor:'+folder, validity=String(box.uidValidity);
   let cursor=workspace.get('meta',id);
   if (cursor?.validity!==validity) {
-    const cutoff=cursor?.checkedAt ? Math.max(since,Math.min(now-initialMailWindow,cursor.checkedAt)) : since;
+    const cutoff=cursor?.pending?.length ? cursor.cutoff : cursor?.checkedAt ? Math.max(since,Math.min(now-initialMailWindow,cursor.checkedAt)) : since;
     // Capture the upper UID before searching by date, even if the date search is empty.
     // Otherwise an old mailbox with no recent mail would be treated as entirely new.
     let upper=Number(box.uidNext)-1;
