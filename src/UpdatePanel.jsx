@@ -34,7 +34,12 @@ export default function UpdatePanel({ api }) {
         let status;
         try { status = await api('/updates', 'GET', null, AbortSignal.timeout(2000)); } catch { continue; }
         if (!status.active) continue;
-        if (status.current === target.version) { window.location.reload(); return; }
+        if (status.current === target.version) {
+          const url = new URL(window.location.href);
+          url.searchParams.set('v', target.version);
+          window.location.replace(url.href);
+          return;
+        }
         if (status.notice) throw Error(status.notice);
       }
       throw Error('재시작 결과를 확인할 수 없습니다. 잠시 뒤 최신 업데이트 확인을 눌러 주세요.');

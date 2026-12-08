@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises';
 import { draftContent, translateDraft, translateIncomingMail } from './draft-content.js';
 import {recoverDraftTransfers,transferDraft} from './draft-transfer.js';
 import { inferSchedule,registerSchedule,calendarFields,calendarSourceUrl } from './mail-schedule.js';
@@ -670,8 +671,13 @@ app.use('/api',(err,req,res,next)=>res.status(err.status||400).json({error:err.m
 app.use('/api',(req,res)=>res.status(404).json({error:'API를 찾을 수 없습니다.'}));
 if (process.argv.includes('--production') || process.env.NODE_ENV === 'production') {
   const dist = fileURLToPath(new URL('../dist/', import.meta.url));
-  app.use(express.static(dist));
-  app.get('/{*path}', (req, res) => res.sendFile(resolve(dist, 'index.html')));
+  // npm gives every packaged index.html the same mtime. Generate the ETag from the HTML bytes.
+  const index = await readFile(resolve(dist, 'index.html'));
+  const sendIndex = (_req,res) => res.set('Cache-Control','no-store').type('html').send(index);
+  app.get(['/', '/index.html'], sendIndex);
+  app.use(express.static(dist, {index:false}));
+  app.use('/assets', (_req,res) => res.set('Cache-Control','no-store').sendStatus(404));
+  app.get('/{*path}', sendIndex);
 } else {
   const {createServer} = await import('vite');
   const vite = await createServer({server:{middlewareMode:true,fs:{deny:['**/key.txt','**/data/**','.env','.env.*','*.{crt,pem}','**/.git/**']}},appType:'spa'});
