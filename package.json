@@ -1,12 +1,12 @@
 {
   "name": "mms-mail-secretary",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "node server/index.js",
     "build": "vite build",
-    "start": "node server/index.js --production",
+    "start": "node server/desktop.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "release:cli": "node packaging/pack.mjs"
   },

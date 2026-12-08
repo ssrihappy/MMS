@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import manifest from '../package.json' with { type: 'json' };
 
@@ -22,22 +23,26 @@ async function main() {
       'data-dir': { type: 'string' },
     },
   });
-  if (values.version) return console.log(manifest.version);
-  if (values.help || !positionals.length) return console.log(usage);
+  if (!values.version && (values.help || !positionals.length)) return console.log(usage);
   const dataHome = process.platform === 'win32'
     ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'MMS', 'data')
     : join(isAbsolute(process.env.XDG_DATA_HOME || '') ? process.env.XDG_DATA_HOME : join(homedir(), '.local', 'share'), 'mms');
   process.env.MMS_DATA_DIR = resolve(values['data-dir'] || process.env.MMS_DATA_DIR || dataHome);
+  const { selectedVersion, updateDirectory } = await import('../server/release-update.js');
+  const directory = updateDirectory(process.env.MMS_DATA_DIR);
+  const active = await selectedVersion(directory, manifest.version);
+  if (values.version) return console.log(active);
   if (process.platform !== 'win32') process.umask(0o077);
   if (positionals[0] === 'login' && positionals.length === 2 && !values.port) {
-    const { runTerminalLogin } = await import('../server/native-login.js');
+    const { runTerminalLogin } = await import(active === manifest.version ? '../server/native-login.js' : pathToFileURL(join(directory, active, 'server', 'native-login.js')).href);
     process.exitCode = runTerminalLogin(positionals[1], process.env.MMS_DATA_DIR);
     return;
   }
   if (positionals.length !== 1 || positionals[0] !== 'start') throw Error(usage);
   if (values.port !== undefined) process.env.PORT = values.port;
   process.env.NODE_ENV = 'production';
-  await import('../server/index.js');
+  const { startManaged } = await import('../server/managed-start.js');
+  await startManaged();
 }
 
 main().catch(error => {

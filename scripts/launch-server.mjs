@@ -9,7 +9,7 @@ const directory = process.argv[2];
 const stdout = openSync(resolve(directory, 'server.stdout.log'), 'w');
 const stderr = openSync(resolve(directory, 'server.stderr.log'), 'w');
 try {
-  const child = spawn(process.execPath, [resolve(projectRoot, 'server/index.js'), '--production'], {
+  const child = spawn(process.execPath, [resolve(projectRoot, 'server/desktop.js'), '--production'], {
     cwd: projectRoot, env: { ...process.env, MMS_DATA_DIR: directory }, detached: true, windowsHide: true, stdio: ['ignore', stdout, stderr],
   });
   await once(child, 'spawn');

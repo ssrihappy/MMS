@@ -2,7 +2,8 @@ param([Parameter(Mandatory = $true)][ValidateSet('Start', 'Stop')][string]$Actio
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$serverPath = Join-Path $projectRoot 'server\index.js'
+$serverPath = Join-Path $projectRoot 'server\desktop.js'
+$legacyServerPath = Join-Path $projectRoot 'server\index.js'
 $bundledNode = Join-Path $projectRoot 'runtime\node.exe'
 $installed = Test-Path -LiteralPath $bundledNode -PathType Leaf
 $dataDirectory = if ($env:MMS_DATA_DIR) { $env:MMS_DATA_DIR } elseif ($installed) { Join-Path $env:LOCALAPPDATA 'MMS\data' } else { Join-Path $projectRoot 'data' }
@@ -17,10 +18,10 @@ function Get-ManagedServer {
     try {
         $record = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
         $running = Get-Process -Id $record.pid -ErrorAction SilentlyContinue
-        if (-not $running -or $record.scriptPath -ne $serverPath) { return $null }
+        if (-not $running -or $record.scriptPath -notin @($serverPath, $legacyServerPath)) { return $null }
         if ($running.StartTime.ToUniversalTime().Ticks.ToString() -ne $record.startedAt) { return $null }
         $details = Get-CimInstance Win32_Process -Filter "ProcessId = $($running.Id)"
-        $scriptArgument = '(?:^|\s)"?' + [regex]::Escape($serverPath) + '"?(?:\s|$)'
+        $scriptArgument = '(?:^|\s)"?' + [regex]::Escape($record.scriptPath) + '"?(?:\s|$)'
         if ($details.CommandLine -notmatch $scriptArgument) { return $null }
         return [pscustomobject]@{ Process = $running; Port = $record.port }
     } catch { return $null }
@@ -85,7 +86,7 @@ try {
         $url = "http://127.0.0.1:$serverPort"
         $ready = $false
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        while ($timer.Elapsed.TotalSeconds -lt 20) {
+        while ($timer.Elapsed.TotalSeconds -lt 180) {
             $startedProcess.Refresh()
             if ($startedProcess.HasExited) { throw ('Server exited during startup. ' + (Get-Content -LiteralPath $stderrPath -Raw)) }
             if ((Get-Content -LiteralPath $stdoutPath -Raw) -like "*MMS ready at $url*") {
