@@ -220,3 +220,11 @@
 .draft-original label { display:flex; align-items:center; gap:6px; }
 .draft-original details { margin-top:9px; }
 .draft-original details>div, details.draft-original>div { padding:10px; max-height:16rem; overflow:auto; background:#f7f9fc; }
+
+.mail-html { min-width: 0; overflow-x: auto; overflow-wrap: anywhere; line-height: 1.7; }
+.mail-html img, .mail-file img { max-width: 100%; height: auto; vertical-align: middle; }
+.mail-html pre { white-space: pre-wrap; }
+.sent-original > b, .sent-original > small { display: block; margin-block: .5em; }
+.mail-file { margin-block: .5em; }
+.mail-file-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75em; }
+.mail-file-actions > a { overflow-wrap: anywhere; }

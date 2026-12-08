@@ -15,6 +15,29 @@ export async function findSentFolder(client) {
   return sent;
 }
 
+// Open the original only when a user expands the message. UIDs are folder- and epoch-specific.
+export async function readSentOriginal(client, mail) {
+  const folder = await findSentFolder(client);
+  const box = await client.mailboxOpen(folder.path,{readOnly:true});
+  const [path, validity, uid] = mail.imapId ? JSON.parse(mail.imapId) : [];
+  const read = async id => {
+    const row = await client.fetchOne(id,{source:true,envelope:true},{uid:true});
+    return row?.source && (!mail.messageId || row.envelope?.messageId === mail.messageId) ? row.source : null;
+  };
+  if (path === folder.path && validity === String(box.uidValidity) && Number.isSafeInteger(uid)) {
+    const source = await read(uid);
+    if (source) return source;
+  }
+  if (mail.messageId) {
+    const matches = await client.search({header:{'message-id':mail.messageId}},{uid:true});
+    for (const id of matches || []) {
+      const source = await read(id);
+      if (source) return source;
+    }
+  }
+  return null;
+}
+
 export async function readSentFolder(client,account,config,known,knownMessages=new Set(),persist,workspace) {
   const sent=await findSentFolder(client);
   const box=await client.mailboxOpen(sent.path,{readOnly:true});

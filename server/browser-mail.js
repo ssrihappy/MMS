@@ -1,3 +1,4 @@
+import {parseOriginal} from './pop3.js';
 ﻿import { chromium } from 'playwright';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -212,6 +213,35 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
           throw Object.assign(Error('저장 결과를 확인하지 못했습니다. 웹메일 임시보관함을 확인해 주세요.'),{code:'draft_save_unknown'});
         return {remoteId:receipt.id,remoteUrl:originOf(settings)+'/mail/draft'};
       } finally {busy=false;}
+    },
+    async readSentSource(settings, account, mail) {
+      ensureIdle();
+      busy = true;
+      try {
+        if (!context && !hasProfile()) throw loginRequired();
+        await ensurePage(settings,mode !== 'login');
+        const probe = await apiProbe(settings);
+        if (!probe.ok || !Number.isSafeInteger(probe.sentMailbox)) throw loginRequired();
+        const id = Number(mail.webId);
+        if (!Number.isSafeInteger(id) || id < 1) throw Error('보낸 메일 번호를 확인할 수 없습니다.');
+        const api = probe.base+'/api/v2/mail';
+        const profile = await context.request.get(api+'/me/profile',{timeout:15000,maxRedirects:0});
+        try {
+          if (!profile.ok() || (await profile.json()).emailAddress?.toLowerCase() !== account) throw loginRequired();
+        } finally { await profile.dispose(); }
+        const response = await context.request.get(api+'/mailboxes/'+probe.sentMailbox+'/messages/'+id+'/eml',
+          {timeout:30000,maxRedirects:0});
+        try {
+          if (!response.ok()) throw Error('웹메일 원본을 읽을 수 없습니다.');
+          const source = await response.body();
+          const original = await parseOriginal(source);
+          if (mail.messageId ? original.messageId !== mail.messageId :
+              original.subject !== mail.subject || !original.from?.value.some(p=>p.address?.toLowerCase() === account)) {
+            throw Error('저장된 메일과 웹메일 원본이 일치하지 않습니다.');
+          }
+          return source;
+        } finally { await response.dispose(); }
+      } finally { busy = false; }
     },
     async collectSent(settings, account, known, interactive=false,knownMessages=new Set(),persist) {
       ensureIdle(); busy=true;

@@ -31,7 +31,8 @@ import { gmailMessageUrl, originalView, webmailMessageUrl } from './original-vie
 import { createBrowserMail } from './browser-mail.js';
 import { createMailSync } from './mail-sync.js';
 import { createWaiting } from './waiting.js';
-import {sentCollector,readSentFolder} from './imap-sent.js';
+import {mailPreview,sendMailAttachment} from './mail-preview.js';
+import {sentCollector,readSentFolder,readSentOriginal} from './imap-sent.js';
 import { validDate, validTime } from '../shared/schedule.js';
 import config from './config.json' with { type: 'json' };
 const port=Number(process.env.PORT||config.port);
@@ -149,7 +150,31 @@ function openMailbox(account) {
     }
     await pendingOriginals.get(thread.id);
   }
-  const box={account,provider,workspace,access,sync,todoAnalysis,todoStatus,waiting,ensureOriginal};
+  async function sentSource(mail) {
+    const key = 'sent:'+mail.id;
+    const cached = workspace.getOriginal(key);
+    if (cached) return cached;
+    if (!account || !(mail.imapId || mail.messageId || mail.webId)) return null;
+    if (!pendingOriginals.has(key)) {
+      const load = async () => {
+        let source;
+        try {
+          if (mail.imapId || mail.messageId) source = await access.imap(client=>readSentOriginal(client,mail));
+        } catch (error) {
+          if (!mail.webId || provider !== 'mailplug') throw error;
+        }
+        if (!source && mail.webId && provider === 'mailplug') {
+          source = await webmail.readSentSource(settings(workspace),account,mail);
+        }
+        if (!source) throw Error('보낸메일함에서 원본을 찾을 수 없습니다.');
+        workspace.putOriginal(key,source);
+        return source;
+      };
+      pendingOriginals.set(key,load().finally(()=>pendingOriginals.delete(key)));
+    }
+    return pendingOriginals.get(key);
+  }
+  const box={account,provider,workspace,sentSource,access,sync,todoAnalysis,todoStatus,waiting,ensureOriginal};
   contexts.set(account,box);
   return box;
 }
@@ -318,7 +343,10 @@ app.post('/api/threads/:id/original', async (req, res) => {
   const {workspace, ensureOriginal} = req.mailbox;
   const thread = lookup(workspace, 'threads', req.params.id);
   await ensureOriginal(thread);
-  res.json(lookup(workspace, 'threads', thread.id));
+  const current = lookup(workspace, 'threads', thread.id);
+  const source = workspace.getOriginal(thread.id);
+  const preview = source && mailPreview(await parseOriginal(source),'/api/threads/'+encodeURIComponent(thread.id));
+  res.set('Cache-Control','no-store').json({...current,...preview});
 });
 app.post('/api/threads/:id/translate', async (req, res) => {
   const {workspace} = req.mailbox;
@@ -326,6 +354,7 @@ app.post('/api/threads/:id/translate', async (req, res) => {
   const translation = await translateIncomingMail(ai, settings(workspace), thread);
   res.set('Cache-Control', 'no-store').json(translation);
 });
+const originalPolicy = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 app.get('/api/threads/:id/open', async (req, res) => {
   const {workspace,ensureOriginal} = req.mailbox;
   let thread = lookup(workspace,'threads',req.params.id);
@@ -341,7 +370,7 @@ app.get('/api/threads/:id/open', async (req, res) => {
     await ensureOriginal(thread);
     thread = lookup(workspace,'threads',thread.id);
   } catch (error) { warning = error.message; }
-  res.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  res.set('Content-Security-Policy',originalPolicy);
   res.type('html').send(await originalView(thread,workspace.getOriginal(thread.id),warning,inbox,provider));
 });
 app.post('/api/threads/:id/open-webmail', async (req,res) => {
@@ -357,17 +386,15 @@ app.post('/api/threads/:id/open-webmail', async (req,res) => {
   emit();
   res.json({opened:true});
 });
-app.get('/api/threads/:id/attachments/:index', async (req, res) => {
+app.get('/api/threads/:id/attachments/:index', async (req,res) => {
   const {workspace} = req.mailbox;
-  const thread = lookup(workspace, 'threads', req.params.id);
-  const source = workspace.getOriginal(thread.id);
-  if (!source) return res.status(404).json({error:'로컬에 저장된 원본이 없습니다.'});
-  res.set('Cache-Control','no-store');
-  const index = Number(req.params.index);
-  if (!/^\d+$/.test(req.params.index) || !thread.attachments?.[index]) return res.status(404).json({error:'첨부파일을 찾을 수 없습니다.'});
-  const mail = await parseOriginal(source);
-  const filename = thread.attachments[index].name.replace(/[\\/\x00-\x1f\x7f]/g, '_');
-  res.attachment(filename).type('application/octet-stream').send(mail.attachments[index].content);
+  const thread = lookup(workspace,'threads',req.params.id);
+  await sendMailAttachment(req,res,workspace.getOriginal(thread.id));
+});
+app.get('/api/sent/:id/attachments/:index', async (req,res) => {
+  const {workspace} = req.mailbox;
+  const mail = lookup(workspace,'sent',req.params.id);
+  await sendMailAttachment(req,res,workspace.getOriginal('sent:'+mail.id));
 });
 app.patch('/api/threads/:id',(req,res)=>{const t=lookup(req.mailbox.workspace,'threads',req.params.id);if(req.body.state){if(!['open','waiting','done','on_hold'].includes(req.body.state))throw Error('잘못된 상태입니다.');t.state=req.body.state;delete t.snoozeUntil;}if(req.body.category){if(!['회신 필요','작업 요청','참고','공지·뉴스레터','스팸성'].includes(req.body.category))throw Error('잘못된 분류입니다.');if(t.category!==req.body.category)req.mailbox.workspace.put('feedback',{threadId:t.id,from:t.category,to:req.body.category,at:new Date().toISOString()});t.category=req.body.category;t.classificationPending=false;}if(req.body.snoozeHours){const h=Number(req.body.snoozeHours);if(![1,24,168].includes(h))throw Error('스누즈 시간을 확인해 주세요.');t.snoozeUntil=new Date(Date.now()+h*3600000).toISOString();t.state='on_hold';}res.json(req.mailbox.workspace.put('threads',t));emit();});
 app.post('/api/threads/:id/reanalyze',async(req,res)=>{const t=lookup(req.mailbox.workspace,'threads',req.params.id);const config=taskConfig(settings(req.mailbox.workspace),'other');const summary=await ai.text(config,'이 스레드의 현재 상태, 합의 사항, 미해결 질문, 다음 행동을 간결한 한국어로 정리하세요. 본문 근거를 인용하고 불확실한 기한은 추정으로 표시하세요.',{subject:t.subject,body:t.body,history:t.history});req.mailbox.workspace.put('audit',{threadId:t.id,provider:config.provider,model:config.model,at:new Date().toISOString(),task:'재분석'});res.json(req.mailbox.workspace.put('threads',{...lookup(req.mailbox.workspace,'threads',t.id),summary,analysis:config.model}));emit();});
@@ -419,11 +446,17 @@ app.all('/api/calendar/replies/:id/:slot',(req,res)=>{
   workspace.put('sent',{...mail,calendarEntries:{...mail.calendarEntries,[slot]:change}});
   res.json({ok:true});emit();
 });
-app.get('/api/sent/:id/open',(req,res)=>{
+app.get('/api/sent/:id/open',async(req,res)=>{
   const mail=lookup(req.mailbox.workspace,'sent',req.params.id);
   const url=webmailMessageUrl(mail.sourceUrl,settings().webmailUrl);
-  if (url) return res.redirect(url);
-  res.type('text/plain').send([mail.subject,'받는 사람 · '+mail.recipients.join(', '),mail.sentAt,'',mail.body].join('\n'));
+  if (url && req.query.local !== '1') return res.redirect(url);
+  let source, warning;
+  try { source = await req.mailbox.sentSource(mail); }
+  catch (error) { warning = error.message; }
+  const {account,provider} = req.mailbox;
+  const inbox = provider==='mailplug' ? settings().webmailUrl : mailProviders[provider].web;
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':originalPolicy});
+  res.type('html').send(await originalView({...mail,email:account},source,warning,inbox,provider));
 });
 app.post('/api/waiting/refresh',async(req,res)=>res.json(await req.mailbox.waiting.refresh(settings(),req.body?.connect===true)));
 app.delete('/api/waiting',(req,res)=>{req.mailbox.waiting.updateStatus(req.body?.ids,'dismissed');res.json({ok:true});});
@@ -434,9 +467,18 @@ app.post('/api/sent/sync',async(req,res)=>{
   if (sender.waiting.state.sourceError) throw Error(sender.waiting.state.sourceError);
   res.json({lastAt:sender.waiting.state.lastAt});
 });
-app.get('/api/sent/:id',(req,res)=>{
-  const {subject,body,recipients,sentAt}=lookup(req.mailbox.workspace,'sent',req.params.id);
-  res.json({subject,body,recipients,sentAt});
+app.get('/api/sent/:id',async(req,res)=>{
+  const mail = lookup(req.mailbox.workspace,'sent',req.params.id);
+  const {subject,body,recipients,sentAt} = mail;
+  let preview;
+  try {
+    const source = await req.mailbox.sentSource(mail);
+    if (source) preview = mailPreview(await parseOriginal(source),'/api/sent/'+encodeURIComponent(mail.id));
+    else if (/cid:/i.test(body)) preview = {warning:'사진을 표시하려면 메일 원본이 필요합니다.'};
+  } catch (error) {
+    preview = {warning:'메일 원본을 불러오지 못했습니다. '+error.message};
+  }
+  res.set('Cache-Control','no-store').json({subject,body,recipients,sentAt,...preview});
 });
 app.patch('/api/waiting/:id',(req,res)=>{
   const {workspace}=req.mailbox, mail=lookup(workspace,'sent',req.params.id), date=req.body?.followUp;

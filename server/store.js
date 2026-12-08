@@ -135,7 +135,7 @@ export function mailboxStore(store, account) {
         json_extract(value,'$.dismissedAt') IS NULL AND json_extract(value,'$.manualStatus') IS NOT 'done'`)
         .all(kindFor('sent'),new Date(since).toISOString()).map(row=>JSON.parse(row.value));
     },
-    originalIds:()=>store.db.prepare('SELECT thread_id FROM mail_originals WHERE mailbox=?').all(account).map(r=>r.thread_id),
+    originalIds:()=>store.db.prepare("SELECT thread_id FROM mail_originals WHERE mailbox=? AND thread_id NOT LIKE 'sent:%'").all(account).map(r=>r.thread_id),
     getOriginal(id) {
       const row = store.db.prepare('SELECT source FROM mail_originals WHERE mailbox=? AND thread_id=?').get(account, id);
       return row ? Buffer.from(row.source.buffer, row.source.byteOffset, row.source.byteLength) : null;

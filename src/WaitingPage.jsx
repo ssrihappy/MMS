@@ -68,7 +68,8 @@ export default function WaitingPage({data,run,api,selected}) {
         </div>
         {open && <div className="sent-detail">{m.summary && <p>{m.summary}</p>}{m.quote && <blockquote>{m.quote}</blockquote>}
           {m.status==='waiting' && <label>확인 예정일 <input type="date" value={m.followUp||''} onChange={e=>run(()=>api('/waiting/'+m.id,'PATCH',{followUp:e.target.value}))}/></label>}
-          {m.sourceUrl?<a className="button" href={m.sourceUrl} target="_blank" rel="noreferrer">보낸 메일 열기 <ExternalLink size={13}/></a>:<SentMail id={m.id} api={api}/>}
+          <SentMail id={m.id} api={api}/>
+          {m.sourceUrl && <a className="button" href={m.sourceUrl} target="_blank" rel="noreferrer">보낸 메일 열기 <ExternalLink size={13}/></a>}
         </div>}
       </article>;
     })}</div>

@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Download, ExternalLink, Languages, Paperclip } from 'lucide-react';
+import { ExternalLink, Languages, Paperclip } from 'lucide-react';
+
+import {MailBody, MailFiles} from './MailMedia.jsx';
 
 function MailText({mail, api, path}) {
   const [result, setResult] = useState(null);
@@ -34,7 +36,7 @@ function MailText({mail, api, path}) {
     </div>
     {error && <p role="alert">{error}</p>}
     {visible && <strong lang="ko">{translation.subject}</strong>}
-    <p className="original" lang={visible ? 'ko' : undefined}>{(visible ? translation.body : mail.body) || '본문이 비어 있습니다.'}</p>
+    <MailBody html={!visible && mail.html} text={visible ? translation.body : mail.body} lang={visible ? "ko" : undefined}/>
   </div>;
 }
 
@@ -45,18 +47,16 @@ export default function MailOriginal({thread, api}) {
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState('');
   const path = '/threads/' + encodeURIComponent(thread.id);
-  const needsOriginal = !Array.isArray(thread.attachments);
   useEffect(() => {
-    if (!needsOriginal) return;
     let current = true;
     setError('');
     api(path + '/original', 'POST')
       .then(mail => { if (current) setRestored(mail); })
       .catch(err => { if (current) setError(err.message); });
     return () => { current = false; };
-  }, [api, path, needsOriginal, attempt]);
+  }, [api, path, attempt]);
 
-  const mail = needsOriginal && restored ? restored : thread;
+  const mail = restored || thread;
   async function openWebmail(event) {
     if (thread.source !== 'pop3' || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -81,10 +81,7 @@ export default function MailOriginal({thread, api}) {
     <h3><Paperclip size={14}/> 첨부파일{mail.attachments && ' (' + mail.attachments.length + ')'}</h3>
     {mail.attachments ? <>
       {mail.attachments.length === 0 && <p>첨부파일이 없습니다.</p>}
-      {mail.attachments.map((file, index) => <a key={index} className="file-download"
-        href={'/api' + path + '/attachments/' + index} download>
-        <span>{file.name}</span><small>{file.size.toLocaleString('ko-KR')} B</small><Download size={14}/>
-      </a>)}
+      <MailFiles files={mail.attachments} path={path}/>
     </> : error ? <div role="alert">{error} <button className="text-btn" onClick={() => setAttempt(attempt + 1)}>다시 시도</button></div>
       : <p role="status">원본을 가져오는 중입니다.</p>}
     <a className="button" href={'/api' + path + '/open'} target="_blank" rel="noopener noreferrer" onClick={openWebmail}>
