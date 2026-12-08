@@ -1,3 +1,4 @@
+import UpdatePanel from './UpdatePanel.jsx';
 import AIModelsPanel from './AIModelsPanel.jsx';
 import MailAccountsPanel from './MailAccountsPanel.jsx';
 import { renderSignature } from '../shared/signature.js';
@@ -56,6 +57,7 @@ export default function SettingsPage({ data, run, api }) {
       <button className="button" disabled={!!pending || settings.signature===data.settings.signature}
         onClick={()=>action('signature',()=>api('/settings','PUT',{signature:settings.signature}),'고정 문구를 저장했습니다.')}><Check size={15}/>고정 문구 저장</button>
     </section>
+    <UpdatePanel api={api}/>
     <AIModelsPanel data={data} run={run} api={api}/>
     <div className="settings-grid">
       <BrowserMailSettings/>

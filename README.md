@@ -7,7 +7,7 @@ MMS는 메일에서 회신할 내용과 할 일을 찾아 브리핑으로 보여
 Node.js 24.2 이상과 npm이 있는 Linux PC 또는 LXC에서 실행합니다. 설치할 때는 GitHub 릴리스의 패키지 주소를 사용합니다.
 
 ```sh
-npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.6/mms-mail-secretary-0.1.6.tgz
+npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.1.7/mms-mail-secretary-0.1.7.tgz
 mms start
 ```
 
@@ -17,7 +17,7 @@ mms start
 
 | 환경 | 시작 방법 |
 | --- | --- |
-| Windows x64 | 릴리스의 `MMS-Setup-0.1.6-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
+| Windows x64 | 릴리스의 `MMS-Setup-0.1.7-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
 | Debian·Ubuntu LXC | 아래의 서비스 설치 명령으로 Node.js와 MMS를 함께 설치하면 컨테이너를 시작할 때마다 MMS가 실행됩니다. |
 | 일반 Linux | 위의 `npm install -g` 명령으로 설치하고 `mms start`로 실행합니다. |
 | 소스에서 실행 | Node.js 24.2 이상에서 `npm ci`, `npm run build`, `npm start`를 차례로 실행합니다. |
@@ -32,11 +32,11 @@ Debian 12·13 또는 Ubuntu 22.04·24.04 기반의 systemd 컨테이너(x86-64, 
 
 ```sh
 apt-get update && apt-get install -y ca-certificates curl xz-utils libstdc++6 &&
-curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/v0.1.6/packaging/linux/install-lxc.sh -o /root/install-mms-lxc.sh &&
+curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/v0.1.7/packaging/linux/install-lxc.sh -o /root/install-mms-lxc.sh &&
 sh /root/install-mms-lxc.sh
 ```
 
-설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.1.6 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
+설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.1.7 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
 
 **접속할 PC**의 PowerShell 또는 터미널에서 `USER`와 `LXC_IP`를 컨테이너의 SSH 로그인 계정과 IP 주소로 바꿔 실행합니다.
 
@@ -63,6 +63,14 @@ Claude와 Gemini(Antigravity)는 서버의 MMS 실행 계정에서 로그인합�
 - **초안 작성 → 임시저장으로 전달 → 웹메일에서 보내기**로 새 메일과 회신을 발송합니다. **보낸메일함 → 전체**에서 실제 발송 내역을 확인합니다. [메일 설정과 발송 방법](docs/USAGE.md#mailplug-수신과-보낸메일함-동기화)
 - 메모장에 Markdown을 작성하고 변경 전 버전을 불러옵니다.
 - AI를 연결하면 분류, 작성·번역, 기타 업무에 사용할 모델을 각각 지정할 수 있습니다.
+
+## 업데이트와 사용설명서
+
+Windows에서 **MMS 시작**을 누르면 서버가 시작되기 전에 GitHub의 최신 정식 버전을 확인합니다. 업데이트를 가져올 수 없으면 설치된 버전으로 열립니다.
+
+LXC와 CLI에서는 **설정 및 연결 → 프로그램 업데이트 → 최신 업데이트 확인**을 누르세요. 새 버전이 있으면 **업데이트 후 재시작**을 눌러 설치합니다. 서버가 새 버전으로 기동하면 화면이 다시 열립니다.
+
+[사용설명서 PDF](public/MMS-Guide-ko.pdf)는 설정 화면에서도 내려받을 수 있습니다. v0.1.6 이하에서는 새 설치 파일 또는 해당 환경의 설치 명령으로 한 번 업그레이드해야 업데이트 버튼이 생깁니다.
 
 ## 개발 및 패키징
 

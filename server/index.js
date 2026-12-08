@@ -9,6 +9,8 @@ import { createNativeAI } from './native-ai.js';
 import { periods, todoPeriod } from '../shared/todos.js';
 import { appPassword } from './mailplug-auth.js';
 import express from 'express';
+import manifest from '../package.json' with { type: 'json' };
+import { registerUpdates } from './update-routes.js';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStore,seed,markdown,mailboxStore } from './store.js';
@@ -554,6 +556,7 @@ app.post('/api/drafts/:id/save',async(req,res)=>{
   res.json(await transferDraft(mailbox,req.params.id,req.body,save,emit,
     ()=>mailbox.waiting.afterDraft(config).catch(()=>{})));
 });
+registerUpdates(app, dataDirectory, shutdown);
 app.put('/api/settings',(req,res)=>{
   const before=settings(), next=parseSettings(before,req.body);
   for (const [provider,effort] of Object.entries(req.body.aiEfforts || {})) {
@@ -655,6 +658,7 @@ const server=app.listen(port,'127.0.0.1',()=>{
   for (const provider of providers) {
     native.check(provider).then(models=>store.put('meta',{id:'ai-models-'+provider,models})).catch(()=>{}).finally(emit);
   }
+  process.send?.({type:'ready',version:manifest.version});
   console.log(`MMS ready at http://127.0.0.1:${port}`);
   pollMail();
 });

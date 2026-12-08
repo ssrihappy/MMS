@@ -14,6 +14,7 @@ data/
 *.tgz
 *.exe
 /key.txt
+*.docx
 /scripts/_tmp*
 *.orig
 
