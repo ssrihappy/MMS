@@ -11,7 +11,7 @@ export function recoverDraftTransfers(db) {
   update.run('save_unknown',uncertain,'saving_remote');
 }
 
-export async function transferDraft({workspace,account},id,input,save,emit,onSaved=()=>{}) {
+export function reviewedDraft({workspace,account},id,input) {
   if (!account || input?.from!==account) throw Error('초안을 전달할 메일 계정을 확인해 주세요.');
   const current=workspace.get('drafts',id);
   if (!current) throw Object.assign(Error('초안을 찾을 수 없습니다.'),{status:404});
@@ -24,6 +24,13 @@ export async function transferDraft({workspace,account},id,input,save,emit,onSav
   const recipients=draftRecipients(to,input.cc ?? current.cc);
   const draft={...current,...recipients,subject,body,updatedAt:new Date().toISOString(),sendError:null};
   if (draft.originalQuote && typeof input.includeOriginal==='boolean') draft.includeOriginal=input.includeOriginal;
+  return draft;
+}
+
+export async function transferDraft(mailbox,id,input,save,emit,onSaved=()=>{}) {
+  const {workspace}=mailbox;
+  const draft=reviewedDraft(mailbox,id,input);
+  if (draft.status==='saved') return draft;
   workspace.put('drafts',{...draft,status:'preparing_transfer'});emit();
   let remote;
   try {

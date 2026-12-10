@@ -162,11 +162,13 @@ test('briefing and repository open original mail and download its attachments, i
     await page.goto(base+'/?view=drafts');
     const editor=page.locator('#draft-'+draft.id);
     await editor.getByLabel('초안 본문').fill('편집 중인 본문');
-    const savePath='/api/drafts/'+draft.id+'/save';
-    await page.route('**'+savePath,r=>r.fulfill({json:{status:'saved'}}));
-    const request=page.waitForRequest(r=>new URL(r.url()).pathname===savePath);
-    await editor.getByRole('button',{name:'임시저장으로 전달'}).click();
+    const downloadPath='/api/drafts/'+draft.id+'/mailplug-file';
+    const request=page.waitForRequest(r=>new URL(r.url()).pathname===downloadPath);
+    const file=page.waitForEvent('download');
+    await editor.getByRole('button',{name:'초안 파일 받기 (.eml)'}).click();
     assert.deepEqual((await request).postDataJSON(),{from:account,to:'',cc:'',subject:draft.subject,body:'편집 중인 본문',updatedAt:draft.updatedAt});
+    assert.match((await file).suggestedFilename(),/\.eml$/);
+    assert.match(await editor.getByRole('link',{name:'Mailplug 가져오기 열기'}).getAttribute('href'),/\/mail\/setting\/mailboxes$/);
     await fetch(base+'/api/connections/mail',{method:'DELETE'});
     assert.equal((await fetch(base+raw)).status,404);
   } finally {

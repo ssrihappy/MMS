@@ -1,5 +1,5 @@
 import {parseOriginal} from './pop3.js';
-import {mailplugDraftHtml} from './mailplug-draft.js';
+import {mailplugDraftFile} from './mailplug-draft.js';
 ﻿import { chromium } from 'playwright';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -180,39 +180,45 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
     },
     async saveDraft(settings,account,draft,beforeWrite) {
       ensureIdle();busy=true;
+      let uploadPage, popup, writing=false;
       try {
-        let probe;
-        if (context || hasProfile()) {
-          try {await ensurePage(settings,mode!=='login');probe=await apiProbe(settings);}
-          catch (error) {if(error.code!=='mail_login_required') throw error;}
-        }
-        if (!probe?.ok) probe=await interactiveMailbox(settings);
-        const profile=await apiFetch(async base=>{
-          const r=await fetch(base+'/api/v2/mail/me/profile',{credentials:'include',signal:AbortSignal.timeout(15000)});
-          if (!r.ok) return null;
-          const p=await r.json();
-          return {email:p.emailAddress,name:p.displayName};
-        },probe.base);
-        if (profile?.email?.toLowerCase()!==account) throw Error('Mailplug 웹메일에 현재 초안과 같은 계정으로 로그인해 주세요.');
-        const recipients=list=>(list || '').split(',').map(value=>value.trim()).filter(Boolean)
-          .map(emailAddress=>({emailAddress,displayName:''}));
-        const payload={transferMode:'save',sender:{emailAddress:account,displayName:profile.name || account},
-          subject:draft.subject,body:mailplugDraftHtml(draft.body),toRecipients:recipients(draft.to),
-          ccRecipients:recipients(draft.cc),bccRecipients:[],sendMailSaveMode:'save',isMultiSend:false,scheduleSend:{type:'unit',value:'0'},
-          reservedTime:0,gradeMode:'normal'};
-        beforeWrite();
-        const receipt=await apiFetch(async ({base,payload})=>{
-          const r=await fetch(base+'/api/v2/mail/sendMail',{method:'POST',credentials:'include',signal:AbortSignal.timeout(30000),
-            headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-          if (!r.ok) return {status:r.status};
-          return {id:(await r.json()).messageId};
-        },{base:probe.base,payload});
-        if (receipt?.status>=400 && receipt.status<500 && receipt.status!==408)
-          throw Error('웹메일이 임시저장을 거절했습니다 ('+receipt.status+'). 연결과 초안 내용을 확인해 주세요.');
-        if (!Number.isSafeInteger(receipt?.id) || receipt.id<=0)
-          throw Object.assign(Error('저장 결과를 확인하지 못했습니다. 웹메일 임시보관함을 확인해 주세요.'),{code:'draft_save_unknown'});
-        return {remoteId:receipt.id,remoteUrl:originOf(settings)+'/mail/draft'};
-      } finally {busy=false;}
+        const headless=mode==='background' || !context && hasProfile();
+        await ensurePage(settings,headless);
+        uploadPage=await context.newPage();
+        const settingsUrl=originOf(settings)+'/mail/setting/mailboxes';
+        const [profileResponse]=await Promise.all([
+          uploadPage.waitForResponse(r=>{
+            const url=new URL(r.url());
+            return url.protocol==='https:' && /(^|\.)mailplug\.(com|co\.kr)$/.test(url.hostname) &&
+              url.pathname==='/api/v2/mail/me/profile' && r.ok();
+          },{timeout:headless?20000:180000}),
+          uploadPage.goto(settingsUrl,{waitUntil:'domcontentloaded'})
+        ]);
+        const profile=await profileResponse.json();
+        if (profile.emailAddress?.toLowerCase()!==account) throw Error('Mailplug 웹메일에 초안과 같은 계정으로 로그인해 주세요.');
+        if (new URL(uploadPage.url()).pathname!=='/mail/setting/mailboxes')
+          await uploadPage.goto(settingsUrl,{waitUntil:'domcontentloaded'});
+        const folder=uploadPage.getByRole('row').filter({has:uploadPage.getByText('임시 보관함',{exact:true})});
+        [popup]=await Promise.all([uploadPage.waitForEvent('popup'),folder.getByRole('button',{name:'가져오기',exact:true}).click()]);
+        await popup.waitForLoadState('domcontentloaded');
+        const destination=new URL(mailUrl(popup.url()));
+        if (destination.pathname!=='/eml_popup' || (await popup.locator('select option:checked').innerText()).trim()!=='임시 보관함')
+          throw Error('Mailplug 임시 보관함을 확인하지 못했습니다.');
+        const {name,bytes,remoteMessageId}=await mailplugDraftFile(account,draft);
+        await popup.locator('input[type=file]').setInputFiles({name,mimeType:'message/rfc822',buffer:bytes});
+        beforeWrite();writing=true;
+        await popup.getByText('가져오기',{exact:true}).click();
+        await popup.getByText(/성공\s*:\s*1건/).first().waitFor({timeout:30000});
+        return {remoteMessageId,remoteUrl:originOf(settings)+'/mail/draft'};
+      } catch (error) {
+        if (writing) throw Object.assign(Error('가져오기 결과를 확인하지 못했습니다. Mailplug 임시 보관함을 확인해 주세요.'),{code:'draft_save_unknown'});
+        if (error.name==='TimeoutError') throw Error('Mailplug 로그인 또는 가져오기 화면을 확인하지 못했습니다. 초안 파일 받기 (.eml)로도 가져올 수 있습니다.');
+        throw error;
+      } finally {
+        await popup?.close().catch(()=>{});
+        await uploadPage?.close().catch(()=>{});
+        busy=false;
+      }
     },
     async readSentSource(settings, account, mail) {
       ensureIdle();

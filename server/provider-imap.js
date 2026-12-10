@@ -5,7 +5,6 @@ import {loginName,mailProviders} from '../shared/mail-providers.js';
 import {importMailbox} from './pop3.js';
 import {imapBatch} from './imap-cursor.js';
 import {initializeMailHistory} from './mail-history.js';
-import {mailplugDraftHtml} from './mailplug-draft.js';
 
 export async function withImap(provider,email,password,operation) {
   const client=new ImapFlow({host:mailProviders[provider].imap,port:993,secure:true,logger:false,
@@ -41,14 +40,15 @@ export async function importImapInbox(client,workspace,email,limit) {
   return {...result,remaining:batch.remaining};
 }
 
-export async function appendDraft(client,provider,email,draft,beforeWrite,webmailUrl=mailProviders.mailplug.web) {
+export async function appendDraft(client,provider,email,draft,beforeWrite) {
+  if (provider==='mailplug') throw Error('Mailplug 초안은 웹메일의 가져오기로 저장하세요.');
   const folders=await client.list();
   const folder=folders.filter(f=>!f.flags?.has('\\Noselect')).find(f=>f.specialUse==='\\Drafts' || f.flags?.has('\\Drafts')) || folders.find(f=>/^(drafts?|임시(?:저장|보관|편지|메일)함?)$/i.test(f.name));
   if (!folder) throw Error('IMAP 임시보관함을 찾을 수 없습니다.');
   const remoteMessageId='<'+randomUUID()+'@'+email.split('@')[1]+'>';
   const message=await new MailComposer({messageId:remoteMessageId,disableFileAccess:true,disableUrlAccess:true,
     from:email,to:draft.to,cc:draft.cc || undefined,subject:draft.subject,
-    ...(provider==='mailplug'?{html:mailplugDraftHtml(draft.body)}:{text:draft.body}),
+    text:draft.body,
     inReplyTo:draft.messageId || undefined,references:draft.references?.length?draft.references:draft.messageId || undefined
   }).compile().build();
   beforeWrite();
@@ -59,7 +59,6 @@ export async function appendDraft(client,provider,email,draft,beforeWrite,webmai
     if (['NO','BAD'].includes(error.responseStatus)) throw Error('메일 서버가 임시저장을 거절했습니다.');
     throw Object.assign(Error('웹메일 임시보관함에서 저장 결과를 확인해 주세요.'),{code:'draft_save_unknown'});
   }
-  const remoteUrl=provider==='mailplug'?new URL('/mail/draft',webmailUrl).href:
-    provider==='gmail'?'https://mail.google.com/mail/?authuser='+encodeURIComponent(email)+'#drafts':mailProviders[provider].web;
+  const remoteUrl=provider==='gmail'?'https://mail.google.com/mail/?authuser='+encodeURIComponent(email)+'#drafts':mailProviders[provider].web;
   return {remoteUrl,remoteMessageId};
 }

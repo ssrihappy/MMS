@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {simpleParser} from 'mailparser';
 import { chromium } from 'playwright';
 import { createBrowserMail } from '../server/browser-mail.js';
 import { createStore,mailboxStore,seed } from '../server/store.js';
@@ -23,6 +24,20 @@ test('Mailplug API reuses session cookies in the background after login, closing
     ]);
     await context.route('https://gw.mailplug.com/**', async route => {
       if (route.request().url().includes('/resource-servers/')) return route.fulfill({ json: { mailResourceUrl: 'https://fixture.mailplug.com' } });
+      if (new URL(route.request().url()).pathname==='/mail/setting/mailboxes') return route.fulfill({
+        contentType:'text/html; charset=utf-8',body:`<script>fetch('https://fixture.mailplug.com/api/v2/mail/me/profile',{credentials:'include'})</script>
+        <table><tr><td>임시 보관함</td><td><button onclick="window.open('/eml_popup')">가져오기</button></td></tr></table>`
+      });
+      if (new URL(route.request().url()).pathname==='/eml_popup') return route.fulfill({
+        contentType:'text/html; charset=utf-8',body:`<select><option selected>임시 보관함</option></select><input type="file">
+        <button onclick="importFile()">가져오기</button><output></output>
+        <script>async function importFile(){const data=await document.querySelector('input').files[0].text();
+        const r=await fetch('/fixture-import',{method:'POST',body:data});if(r.ok) document.querySelector('output').textContent='성공 : 1건';}</script>`
+      });
+      if (new URL(route.request().url()).pathname==='/fixture-import') {
+        saves.push(await simpleParser(route.request().postDataBuffer()));
+        return route.fulfill({body:'ok'});
+      }
       const loggedIn = (route.request().headers().cookie || '').includes('mail_session=fixture-session');
       return route.fulfill({ contentType: 'text/html', body: loggedIn ? '<main>API inbox</main><script>setTimeout(() => { document.cookie = "login_domain=example.test; domain=.mailplug.com; path=/"; }, 100)</script>' : '<input type="password">' });
     });
@@ -31,10 +46,6 @@ test('Mailplug API reuses session cookies in the background after login, closing
       if (expired) return route.fulfill({ status: 401, headers, json: { error: 'session expired' } });
       const path = new URL(route.request().url()).pathname;
       if (path.endsWith('/me/profile')) return route.fulfill({headers,json:{emailAddress:'owner@example.test',displayName:'테스트'}});
-      if (path.endsWith('/sendMail')) {
-        saves.push(route.request().postDataJSON());
-        return route.fulfill({headers,json:{messageId:122}});
-      }
       if (path.endsWith('/mailboxes')) return route.fulfill({ headers, json: { value: [{ type: 2, mailboxId: 9 },{type:3,mailboxId:10}] } });
       if (path.includes('/mailboxes/10/messages')) {
         const item={messageId:81,internetMessageId:'<sent@example.test>',subject:'납기 확인',fromRecipient:{emailAddress:'owner@example.test'},sentDateTime:new Date().toISOString()};
@@ -63,14 +74,15 @@ test('Mailplug API reuses session cookies in the background after login, closing
     let refreshes=0;
     const onSaved=()=>{refreshes++;};
     const result=await transferDraft({workspace,account},draft.id,input,save,()=>{},onSaved);
-    assert.equal(result.status,'saved');assert.equal(result.remoteId,122);
+    assert.equal(result.status,'saved');assert.equal(result.remoteMessageId,saves[0].messageId);
     await transferDraft({workspace,account},draft.id,input,save,()=>{},onSaved);
     assert.equal(refreshes,1);
-    assert.equal(saves.length,1);assert.equal(saves[0].transferMode,'save');
-    assert.equal(saves[0].body,'<p>&lt;참고&gt;<br>초안<br><br>&gt; 원문 &lt;내용&gt;</p>');assert.equal(saves[0].subject,input.subject);
-    assert.deepEqual(saves[0].toRecipients.map(r=>r.emailAddress),['a@example.test','b@example.test']);
-    assert.deepEqual(saves[0].ccRecipients.map(r=>r.emailAddress),['c@example.test']);
-    assert.deepEqual(saves[0].bccRecipients,[]);
+    assert.equal(saves.length,1);
+    assert.equal(saves[0].html.trimEnd(),'<p>&lt;참고&gt;<br>초안<br><br>&gt; 원문 &lt;내용&gt;</p>');
+    assert.equal(saves[0].subject,input.subject);
+    assert.deepEqual(saves[0].to.value.map(r=>r.address),['a@example.test','b@example.test']);
+    assert.deepEqual(saves[0].cc.value.map(r=>r.address),['c@example.test']);
+    assert.equal(saves[0].bcc,undefined);
     const [sent]=await connector.collectSent(defaults,'owner@example.test',new Set());
     assert.equal(sent.body,'납기를 알려 주세요.');
     assert.deepEqual(sent.recipients,['supplier@example.test']);

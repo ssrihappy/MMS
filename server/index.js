@@ -1,6 +1,8 @@
 import {readFile} from 'node:fs/promises';
 import { draftContent, translateDraft, translateIncomingMail } from './draft-content.js';
-import {recoverDraftTransfers,transferDraft} from './draft-transfer.js';
+import {mailplugDraftFile} from './mailplug-draft.js';
+import {draftBodyWithOriginal} from '../shared/draft-reply.js';
+import {recoverDraftTransfers,reviewedDraft,transferDraft} from './draft-transfer.js';
 import { inferSchedule,registerSchedule,calendarFields,calendarSourceUrl } from './mail-schedule.js';
 import {aiProviders,taskConfig,modelChoices} from '../shared/ai-tasks.js';
 import {classifyInbox} from './mail-classification.js';
@@ -214,7 +216,7 @@ app.get('/api/state',(req,res)=>{
   res.set('Cache-Control','no-store').json({
     settingsRevision,importsPaused,localBrowserAvailable:process.platform==='win32' || !!process.env.DISPLAY,modelCatalogs:modelCatalogs(settings()),
     mailAccounts:accounts.list.map(a=>({...a,send:a.email===accounts.sender,connected:!!vault.get('mail:'+a.email),protocols:openMailbox(a.email).access.protocols,sync:openMailbox(a.email).sync.state})),
-    sendAccount:accounts.sender,senderWeb:mailbox.provider==='mailplug'?settings().webmailUrl:mailProviders[mailbox.provider].web,
+    mailplugBrowserImport:canImportMailplug(),sendAccount:accounts.sender,senderWeb:mailbox.provider==='mailplug'?settings().webmailUrl:mailProviders[mailbox.provider].web,
     threads,
     todos:work.flatMap(b=>b.workspace.list('todos')),notes:store.list('notes'),drafts:accounts.sender || !accounts.list.length?workspace.list('drafts'):[],settings:settings(),
     sentItems,waiting:sentItems.filter(m=>m.status==='waiting'),waitingSync:mailbox.waiting.state,
@@ -584,18 +586,26 @@ app.put('/api/drafts/:id',(req,res)=>{
 });
 // Older clients must not interpret a draft save as a successful delivery.
 app.post('/api/drafts/:id/send',(req,res)=>res.status(410).json({error:'웹메일 임시보관함에서 받는 사람과 내용을 확인한 뒤 보내기를 눌러 주세요.'}));
+function canImportMailplug() {
+  return process.platform==='win32' || !!process.env.DISPLAY || !!process.env.WAYLAND_DISPLAY || webmail.status().sessionAvailable;
+}
+app.post('/api/drafts/:id/mailplug-file',async(req,res)=>{
+  const mailbox=requireSender();
+  if (switching || mailbox.provider!=='mailplug') throw Error('Mailplug 발신 계정을 확인해 주세요.');
+  const draft=reviewedDraft(mailbox,req.params.id,req.body);
+  if (draft.status==='local') {mailbox.workspace.put('drafts',draft);emit();}
+  const file=await mailplugDraftFile(mailbox.account,{...draft,body:draftBodyWithOriginal(draft)});
+  res.set('Cache-Control','no-store').json({name:file.name,base64:file.bytes.toString('base64')});
+});
 app.post('/api/drafts/:id/save',async(req,res)=>{
   const mailbox=requireSender(),config=settings();
   if (switching) throw Error('메일 계정 연결이 끝난 뒤 다시 시도해 주세요.');
   const {provider,account}=mailbox;
-  const save=async(draft,start)=>{
-    let writing=false;
-    try {return await mailbox.access.imap(c=>appendDraft(c,provider,account,draft,()=>{writing=true;start();},config.webmailUrl));}
-    catch (error) {
-      if (writing || provider!=='mailplug' || (process.platform!=='win32' && !webmail.status().sessionAvailable)) throw error;
-      return webmail.saveDraft(config,account,draft,start);
-    }
-  };
+  if (provider==='mailplug' && !canImportMailplug())
+    throw Error('초안에서 EML 파일을 받아 Mailplug 임시 보관함으로 가져오세요.');
+  const save=provider==='mailplug'
+    ? (draft,start)=>webmail.saveDraft(config,account,draft,start)
+    : (draft,start)=>mailbox.access.imap(c=>appendDraft(c,provider,account,draft,start));
   res.json(await transferDraft(mailbox,req.params.id,req.body,save,emit,
     ()=>mailbox.waiting.afterDraft(config).catch(()=>{})));
 });
