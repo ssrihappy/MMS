@@ -67,7 +67,7 @@ test('Mailplug API reuses session cookies in the background after login, closing
     await transferDraft({workspace,account},draft.id,input,save,()=>{},onSaved);
     assert.equal(refreshes,1);
     assert.equal(saves.length,1);assert.equal(saves[0].transferMode,'save');
-    assert.equal(saves[0].body,'&lt;참고&gt;<br>초안<br><br>&gt; 원문 &lt;내용&gt;');assert.equal(saves[0].subject,input.subject);
+    assert.equal(saves[0].body,'<p>&lt;참고&gt;<br>초안<br><br>&gt; 원문 &lt;내용&gt;</p>');assert.equal(saves[0].subject,input.subject);
     assert.deepEqual(saves[0].toRecipients.map(r=>r.emailAddress),['a@example.test','b@example.test']);
     assert.deepEqual(saves[0].ccRecipients.map(r=>r.emailAddress),['c@example.test']);
     assert.deepEqual(saves[0].bccRecipients,[]);

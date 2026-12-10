@@ -5,6 +5,7 @@ import {loginName,mailProviders} from '../shared/mail-providers.js';
 import {importMailbox} from './pop3.js';
 import {imapBatch} from './imap-cursor.js';
 import {initializeMailHistory} from './mail-history.js';
+import {mailplugDraftHtml} from './mailplug-draft.js';
 
 export async function withImap(provider,email,password,operation) {
   const client=new ImapFlow({host:mailProviders[provider].imap,port:993,secure:true,logger:false,
@@ -46,7 +47,8 @@ export async function appendDraft(client,provider,email,draft,beforeWrite,webmai
   if (!folder) throw Error('IMAP 임시보관함을 찾을 수 없습니다.');
   const remoteMessageId='<'+randomUUID()+'@'+email.split('@')[1]+'>';
   const message=await new MailComposer({messageId:remoteMessageId,disableFileAccess:true,disableUrlAccess:true,
-    from:email,to:draft.to,cc:draft.cc || undefined,subject:draft.subject,text:draft.body,
+    from:email,to:draft.to,cc:draft.cc || undefined,subject:draft.subject,
+    ...(provider==='mailplug'?{html:mailplugDraftHtml(draft.body)}:{text:draft.body}),
     inReplyTo:draft.messageId || undefined,references:draft.references?.length?draft.references:draft.messageId || undefined
   }).compile().build();
   beforeWrite();

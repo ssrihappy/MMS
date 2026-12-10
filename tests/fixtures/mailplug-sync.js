@@ -70,6 +70,6 @@ ImapFlow.prototype.fetchAll=async function(uids){
 ImapFlow.prototype.download=async function(uid){return {content:Readable.from(['fixture body '+uid])};};
 ImapFlow.prototype.append=async function(folder,bytes,flags){
   const mail=await simpleParser(bytes),db=read();assert.equal(folder,'Drafts');assert.deepEqual(flags,['\\Draft']);
-  db.drafts.push({subject:mail.subject,messageId:mail.messageId,reply:mail.inReplyTo,to:mail.to?.value.map(v=>v.address),cc:mail.cc?.value.map(v=>v.address),bcc:mail.bcc?.text,references:mail.references,body:mail.text});
+  db.drafts.push({subject:mail.subject,messageId:mail.messageId,reply:mail.inReplyTo,to:mail.to?.value.map(v=>v.address),cc:mail.cc?.value.map(v=>v.address),bcc:mail.bcc?.text,references:mail.references,body:mail.text,html:mail.html,contentType:mail.headers.get('content-type').value});
   save(db);return {uid:db.drafts.length};
 };

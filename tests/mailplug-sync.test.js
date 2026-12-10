@@ -55,8 +55,10 @@ test('manual Mailplug password, two real 30-second polls, webmail drafts, POP to
     assert.equal((await api('/drafts/'+d.id+'/send',review)).code,410);
     const transfer=await api('/drafts/'+d.id+'/save',review);assert.equal(transfer.code,200);
     assert.equal(new URL(transfer.data.remoteUrl).pathname,'/mail/draft');assert.equal(transfer.data.status,'saved');
-    assert.equal((await api('/drafts/'+d.id+'/save',review)).code,200);assert.equal(read().drafts.length,1);
     const savedReply=read().drafts[0];
+    assert.equal(savedReply.contentType,'text/html');
+    assert.ok(savedReply.html.startsWith('<p>'));
+    assert.match(savedReply.html,/&gt; fixture body 1/);
     assert.equal(savedReply.reply,'<received1@example.test>');
     assert.deepEqual(savedReply.references,['<root@example.test>','<previous@example.test>','<received1@example.test>']);
     assert.deepEqual(savedReply.to,['contact@example.test','peer@example.test']);
@@ -66,6 +68,10 @@ test('manual Mailplug password, two real 30-second polls, webmail drafts, POP to
     assert.equal(savedReply.body.split('----- 원본 메일 -----').length,2);
     assert.match(savedReply.body,/> fixture body 1/);
     assert.doesNotMatch(savedReply.body,/private@example/);
+    const editedReply={...savedReply,body:'웹메일에서 수정한 본문',html:'<p>웹메일에서 수정한 본문</p>'};
+    update({drafts:[editedReply]});
+    assert.equal((await api('/drafts/'+d.id+'/save',review)).code,200);
+    assert.deepEqual(read().drafts,[editedReply]);
     update({inbox:[1,2],sent:[1,2]});state=await waitFor(s=>s.threads.length===2 && s.sentItems.length===2);
     assert.ok(state.threads.find(m=>m.subject==='Received 2').arrivalSequence>0);
     const first=[Date.parse(state.sync.lastAt),Date.parse(state.waitingSync.lastAt)];
