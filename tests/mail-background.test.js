@@ -67,9 +67,10 @@ test('Mailplug API reuses session cookies in the background after login, closing
   try {
     assert.equal((await connector.open(defaults)).connected, true);
     const account='owner@example.test',workspace=mailboxStore(store,account);
-    const draft=workspace.put('drafts',{status:'local',updatedAt:'v1',to:'',subject:'처음',body:'처음',originalQuote:'> 원문 <내용>',includeOriginal:true});
+    const draft=workspace.put('drafts',{status:'local',updatedAt:'v1',to:'',subject:'처음',body:'처음',messageId:'<original@example.test>',originalQuote:'> 원문 <내용>',includeOriginal:true});
     const input={from:account,updatedAt:'v1',to:'a@example.test, b@example.test',cc:'c@example.test, A@example.test',subject:'편집한 제목',body:'<참고>\n초안'};
-    const save=(d,start)=>connector.saveDraft(defaults,account,d,start);
+    const save=(d,start)=>connector.saveDraft(defaults,account,d,start,{verifyImap:async receipt=>
+      saves.some(s=>s.messageId===receipt.remoteMessageId && s.subject===d.subject)?{...receipt,remoteId:82}:null});
     await assert.rejects(connector.saveDraft(defaults,'other@example.test',draft,()=>assert.fail()),/같은 계정/);
     let refreshes=0;
     const onSaved=()=>{refreshes++;};

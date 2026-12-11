@@ -62,3 +62,23 @@ export async function appendDraft(client,provider,email,draft,beforeWrite) {
   const remoteUrl=provider==='gmail'?'https://mail.google.com/mail/?authuser='+encodeURIComponent(email)+'#drafts':mailProviders[provider].web;
   return {remoteUrl,remoteMessageId};
 }
+
+export async function mailplugReplyUid(client,messageId) {
+  await client.mailboxOpen('INBOX',{readOnly:true});
+  const matches=await client.search({header:{'Message-ID':messageId}},{uid:true});
+  if (matches.length!==1) return null;
+  const mail=await client.fetchOne(matches[0],{envelope:true},{uid:true});
+  return mail?.envelope?.messageId===messageId ? matches[0] : null;
+}
+
+export async function findMailplugDraft(client,draft,receipt) {
+  const box=(await client.list()).find(b=>b.specialUse==='\\Drafts' || b.flags?.has('\\Drafts'));
+  if (!box) return null;
+  await client.mailboxOpen(box.path,{readOnly:true});
+  const ids=receipt.remoteId?[receipt.remoteId]:await client.search({header:{'Message-ID':receipt.remoteMessageId}},{uid:true});
+  if(ids.length!==1)return null;
+  const mail=await client.fetchOne(ids[0],{envelope:true},{uid:true});
+  if (!mail?.envelope || mail.envelope.subject!==draft.subject ||
+      (receipt.remoteMessageId && mail.envelope.messageId!==receipt.remoteMessageId)) return null;
+  return {...receipt,remoteId:ids[0],...(mail.envelope.messageId?{remoteMessageId:mail.envelope.messageId}:{})};
+}

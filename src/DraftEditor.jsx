@@ -69,11 +69,11 @@ export default function DraftEditor({ draft, run, api, account, webmailUrl, mail
       if (ok) setEdits({});
     } finally {setPending(false);}
   }
-  async function transfer() {
+  async function transfer(recoverMailplug=false) {
     if (pending) return;
     setPending(true);
     try {
-      const result=await run(()=>api(path+'/save','POST',reviewedFields()),'웹메일 임시보관함에 저장했습니다.');
+      const result=await run(()=>api(path+'/save','POST',{...reviewedFields(),recoverMailplug}),'웹메일 임시보관함에 저장했습니다.');
       if (result) setEdits({});
     } finally {setPending(false);}
   }
@@ -104,13 +104,15 @@ export default function DraftEditor({ draft, run, api, account, webmailUrl, mail
       {!locked && <DraftLanguageSelect value="" onChange={translate} disabled={pending || !d.subject?.trim() || !d.body?.trim()}
         placeholder={translating?'번역 중…':'번역'}/>}
       {!locked && <button className="button" disabled={pending || !dirty} onClick={save}>수정 저장</button>}
-      {(!mailplug || browserImport) && (!locked || transferring) && <button className="button primary" disabled={pending || transferring || !account || !d.subject?.trim() || !d.body?.trim()} onClick={transfer}><FolderInput size={14}/>{transferring?'전달 중…':'임시저장으로 전달'}</button>}
+      {(!mailplug || browserImport) && (!locked || transferring) && <button className="button primary" disabled={pending || transferring || !account || !d.subject?.trim() || !d.body?.trim()} onClick={()=>transfer()}><FolderInput size={14}/>{transferring?'저장 중…':'임시보관함에 저장'}</button>}
+      {mailplug && browserImport && account && d.status==='saved' && !d.remoteId && <button className="button primary" disabled={pending} onClick={()=>transfer(true)}>새 임시보관 항목으로 저장</button>}
       {canExport && <button className={browserImport?'button':'button primary'} disabled={pending || !d.subject?.trim() || !d.body?.trim()} onClick={downloadDraft}>초안 파일 받기 (.eml)</button>}
       {canExport && <a className="button" href={importUrl} target="_blank" rel="noreferrer">Mailplug 가져오기 열기</a>}
       <button className="button" onClick={() => run(copyBody,'본문을 복사했습니다.')}><Copy size={14} />본문 복사</button>
       <a className={draft.remoteUrl?'button primary':'button'} href={draft.remoteUrl || webmailUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />{draft.remoteUrl?'웹메일에서 보내기':'웹메일 열기'}</a>
     </div>
-    {canExport && (!browserImport || draft.status==='saved') && <p className="hint">MMS 초안 파일을 받은 뒤 {account} 계정의 Mailplug 메일함 관리에서 임시 보관함의 ‘가져오기’를 완료하세요. 새 항목을 열어 계속 편집할 수 있습니다.</p>}
+    {canExport && !browserImport && <p className="hint">MMS 초안 파일을 받은 뒤 {account} 계정의 Mailplug 메일함 관리에서 임시 보관함의 ‘가져오기’를 완료하세요.</p>}
+    {canExport && browserImport && d.status==='saved' && !d.remoteId && <p className="hint">이전 버전의 초안은 MMS에 남은 본문으로 새 임시보관 항목을 만들어 편집할 수 있습니다.</p>}
     {draft.status === 'sent' ? <p className="hint">{draft.sentFrom} · {new Date(draft.sentAt).toLocaleString('ko-KR')} 발송</p>
       : canSend && <p className="hint">{!account ? '설정에서 메일 계정으로 로그인해 주세요.' : draft.remoteUrl ? '웹메일 임시보관함에서 초안을 열고 보내기를 누르세요.' : '웹메일에 초안을 전달한 뒤 보내기를 누르세요. 보내는 계정 · ' + account}</p>}
   </section>;

@@ -7,6 +7,7 @@ const uncertain='웹메일 임시보관함에서 저장 결과를 확인해 주�
 export function recoverDraftTransfers(db) {
   const update=db.prepare("UPDATE work.records SET value=json_set(value,'$.status',?,'$.sendError',?) WHERE kind LIKE 'pop3/%/drafts' AND json_extract(value,'$.status')=?");
   update.run('send_unknown','이전 버전에서 발송 결과를 확인하지 못했습니다. 웹메일의 보낸메일함을 확인하세요.','sending');
+  db.prepare("UPDATE work.records SET value=json_set(value,'$.status','saved','$.sendError',NULL) WHERE kind LIKE 'pop3/%/drafts' AND json_extract(value,'$.status')='preparing_transfer' AND json_extract(value,'$.remoteUrl') IS NOT NULL").run();
   update.run('local',null,'preparing_transfer');
   update.run('save_unknown',uncertain,'saving_remote');
 }
@@ -30,15 +31,16 @@ export function reviewedDraft({workspace,account},id,input) {
 export async function transferDraft(mailbox,id,input,save,emit,onSaved=()=>{}) {
   const {workspace}=mailbox;
   const draft=reviewedDraft(mailbox,id,input);
-  if (draft.status==='saved') return draft;
+  const recovering=draft.status==='saved' && mailbox.provider==='mailplug' && input.recoverMailplug===true && !draft.remoteId;
+  if (draft.status==='saved' && !recovering) return draft;
   workspace.put('drafts',{...draft,status:'preparing_transfer'});emit();
   let remote;
   try {
     remote=await save({...draft,body:draftBodyWithOriginal(draft)},()=>workspace.put('drafts',{...draft,status:'saving_remote'}));
   } catch(error) {
-    workspace.put('drafts',{...draft,status:error.code==='draft_save_unknown'?'save_unknown':'local',sendError:error.message});
+    workspace.put('drafts',{...draft,status:error.code==='draft_save_unknown'?'save_unknown':draft.status,sendError:error.message});
     emit();throw error;
   }
-  const result=workspace.put('drafts',{...draft,...remote,status:'saved'});
+  const result=workspace.put('drafts',{...draft,remoteMessageId:null,...remote,status:'saved',sendError:null});
   emit();onSaved();return result;
 }

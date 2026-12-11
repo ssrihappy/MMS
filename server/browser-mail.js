@@ -1,5 +1,6 @@
 import {parseOriginal} from './pop3.js';
 import {mailplugDraftFile} from './mailplug-draft.js';
+import {composeMailplugDraft,findWebDraft} from './mailplug-compose.js';
 ﻿import { chromium } from 'playwright';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -178,12 +179,29 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
       } catch (e) { lastError = e.message; throw e; }
       finally { busy = false; }
     },
-    async saveDraft(settings,account,draft,beforeWrite) {
+    async saveDraft(settings,account,draft,beforeWrite,{parentId,verifyImap}={}) {
       ensureIdle();busy=true;
+      const closeAfter=!context && hasProfile();
       let uploadPage, popup, writing=false;
       try {
         const headless=mode==='background' || !context && hasProfile();
         await ensurePage(settings,headless);
+        const origin=originOf(settings);
+        async function confirm(receipt) {
+          const found=await verifyImap?.(receipt).catch(()=>null) || await findWebDraft(context,origin,draft,receipt);
+          if(!found) throw Error('Mailplug 임시 보관함에서 저장한 항목을 찾지 못했습니다.');
+          return found;
+        }
+        if(parentId || !draft.messageId && !draft.references?.length) {
+          try {
+            const receipt=await composeMailplugDraft(context,origin,account,draft,()=>{
+              beforeWrite();writing=true;
+            },{parentId,loginTimeout:headless?20000:180000});
+            return await confirm(receipt);
+          } catch (error) {
+            if(error.code!=='mailplug_original_missing' || writing) throw error;
+          }
+        }
         uploadPage=await context.newPage();
         const settingsUrl=originOf(settings)+'/mail/setting/mailboxes';
         const [profileResponse]=await Promise.all([
@@ -209,14 +227,15 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
         beforeWrite();writing=true;
         await popup.getByText('가져오기',{exact:true}).click();
         await popup.getByText(/성공\s*:\s*1건/).first().waitFor({timeout:30000});
-        return {remoteMessageId,remoteUrl:originOf(settings)+'/mail/draft'};
+        return await confirm({remoteMessageId,remoteUrl:origin+'/mail/draft'});
       } catch (error) {
-        if (writing) throw Object.assign(Error('가져오기 결과를 확인하지 못했습니다. Mailplug 임시 보관함을 확인해 주세요.'),{code:'draft_save_unknown'});
+        if (writing) throw Object.assign(Error('저장 결과를 확인하지 못했습니다. Mailplug 임시 보관함을 확인해 주세요.'),{code:'draft_save_unknown'});
         if (error.name==='TimeoutError') throw Error('Mailplug 로그인 또는 가져오기 화면을 확인하지 못했습니다. 초안 파일 받기 (.eml)로도 가져올 수 있습니다.');
         throw error;
       } finally {
         await popup?.close().catch(()=>{});
         await uploadPage?.close().catch(()=>{});
+        if(closeAfter) await context?.close().catch(()=>{});
         busy=false;
       }
     },

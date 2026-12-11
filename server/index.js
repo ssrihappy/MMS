@@ -27,7 +27,7 @@ import {draftRecipients,replyDraftFields} from './draft-reply.js';
 import { mailAddress, parseOriginal, restoreOriginal, replySource } from './pop3.js';
 import {mailAccounts} from './mail-accounts.js';
 import {mailProviders} from '../shared/mail-providers.js';
-import {appendDraft} from './provider-imap.js';
+import {appendDraft,findMailplugDraft,mailplugReplyUid} from './provider-imap.js';
 import {checkMailAccess,createMailAccess} from './mail-access.js';
 import {mailPollMs} from '../shared/mail-poll.js';
 import { gmailMessageUrl, originalView, webmailMessageUrl } from './original-view.js';
@@ -604,7 +604,11 @@ app.post('/api/drafts/:id/save',async(req,res)=>{
   if (provider==='mailplug' && !canImportMailplug())
     throw Error('초안에서 EML 파일을 받아 Mailplug 임시 보관함으로 가져오세요.');
   const save=provider==='mailplug'
-    ? (draft,start)=>webmail.saveDraft(config,account,draft,start)
+    ? async(draft,start)=>{
+        const parentId=draft.messageId && await mailbox.access.imap(c=>mailplugReplyUid(c,draft.messageId)).catch(()=>null);
+        return webmail.saveDraft(config,account,draft,start,{parentId,
+          verifyImap:receipt=>mailbox.access.imap(c=>findMailplugDraft(c,draft,receipt))});
+      }
     : (draft,start)=>mailbox.access.imap(c=>appendDraft(c,provider,account,draft,start));
   res.json(await transferDraft(mailbox,req.params.id,req.body,save,emit,
     ()=>mailbox.waiting.afterDraft(config).catch(()=>{})));

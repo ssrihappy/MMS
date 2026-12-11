@@ -1,7 +1,7 @@
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import {randomUUID} from 'node:crypto';
 
-function mailplugDraftHtml(body) {
+export function mailplugDraftHtml(body) {
   const text = body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return '<p>' + text.replace(/\r\n?|\n/g, '<br>') + '</p>';
 }

@@ -7,7 +7,7 @@ MMS는 메일에서 회신할 내용과 할 일을 찾아 브리핑으로 보여
 Node.js 24.2 이상과 npm이 있는 Linux PC 또는 LXC에서 실행합니다. 설치할 때는 GitHub 릴리스의 패키지 주소를 사용합니다.
 
 ```sh
-npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.2.1/mms-mail-secretary-0.2.3.tgz
+npm install -g https://github.com/ssrihappy/MMS/releases/download/v0.2.4/mms-mail-secretary-0.2.4.tgz
 mms start
 ```
 
@@ -17,7 +17,7 @@ mms start
 
 | 환경 | 시작 방법 |
 | --- | --- |
-| Windows x64 | 릴리스의 `MMS-Setup-0.2.3-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
+| Windows x64 | 릴리스의 `MMS-Setup-0.2.4-windows-x64.exe`를 실행하고 시작 메뉴에서 **MMS 시작**을 선택합니다. Node.js와 화면 파일이 포함되어 있습니다. |
 | Debian·Ubuntu LXC | 아래의 서비스 설치 명령으로 Node.js와 MMS를 함께 설치하면 컨테이너를 시작할 때마다 MMS가 실행됩니다. |
 | 일반 Linux | 위의 `npm install -g` 명령으로 설치하고 `mms start`로 실행합니다. |
 | 소스에서 실행 | Node.js 24.2 이상에서 `npm ci`, `npm run build`, `npm start`를 차례로 실행합니다. |
@@ -32,11 +32,11 @@ Debian 12·13 또는 Ubuntu 22.04·24.04 기반의 systemd 컨테이너(x86-64, 
 
 ```sh
 apt-get update && apt-get install -y ca-certificates curl xz-utils libstdc++6 &&
-curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/v0.2.1/packaging/linux/install-lxc.sh -o /root/install-mms-lxc.sh &&
+curl -fsSL https://raw.githubusercontent.com/ssrihappy/MMS/v0.2.4/packaging/linux/install-lxc.sh -o /root/install-mms-lxc.sh &&
 sh /root/install-mms-lxc.sh
 ```
 
-설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.2.3 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
+설치기는 Node.js와 MMS의 SHA-256을 확인한 다음 `mms-lxc` 서비스를 시작합니다. 마지막에 `MMS 0.2.4 is ready`가 표시됩니다. 컨테이너에서 `hostname -I`로 IP 주소를 확인합니다.
 
 **접속할 PC**의 PowerShell 또는 터미널에서 `USER`와 `LXC_IP`를 컨테이너의 SSH 로그인 계정과 IP 주소로 바꿔 실행합니다.
 
@@ -60,7 +60,7 @@ Claude와 Gemini(Antigravity)는 서버의 MMS 실행 계정에서 로그인합�
 - 오늘의 브리핑에서 회신할 메일을 보고 할 일, 일정, 초안으로 이어서 작업합니다.
 - 받은 메일 상세에서 **한국어로 번역**을 누르면 제목과 본문을 한국어로 읽고 원문으로 돌아갈 수 있습니다.
 - Mailplug 받은메일함은 POP3(995) 또는 IMAP(993), 보낸메일함은 IMAP으로 30초마다 조회합니다. 앱 비밀번호는 **설정 및 연결 → 메일 계정 → 재인증**에서 입력합니다.
-- **초안 작성**에서 Mailplug 임시 보관함으로 전달한 뒤 웹메일에서 편집하고 발송합니다. 브라우저가 없는 Linux 서버에서는 **초안 파일 받기 (.eml) → Mailplug 가져오기 열기**를 선택합니다. **보낸메일함 → 전체**에서 실제 발송 내역을 확인합니다. [메일 설정과 발송 방법](docs/USAGE.md#mailplug-수신과-보낸메일함-동기화)
+- **초안 작성**에서 **임시보관함에 저장**을 누른 뒤 Mailplug 웹메일에서 편집하고 발송합니다. Linux 서버에 Chrome과 발신 계정의 웹메일 로그인을 준비하면 PC를 꺼도 사용할 수 있습니다. **보낸메일함 → 전체**에서 실제 발송 내역을 확인합니다. [메일 설정과 발송 방법](docs/USAGE.md#mailplug-수신과-보낸메일함-동기화)
 - 메모장에 Markdown을 작성하고 변경 전 버전을 불러옵니다.
 - AI를 연결하면 분류, 작성·번역, 기타 업무에 사용할 모델을 각각 지정할 수 있습니다.
 
