@@ -41,7 +41,7 @@ export async function importImapInbox(client,workspace,email,limit) {
 }
 
 export async function appendDraft(client,provider,email,draft,beforeWrite) {
-  if (provider==='mailplug') throw Error('Mailplug 초안은 웹메일의 가져오기로 저장하세요.');
+  if (provider==='mailplug') throw Error('Mailplug 초안은 저장 결과와 이전 항목을 함께 확인해야 합니다.');
   const folders=await client.list();
   const folder=folders.filter(f=>!f.flags?.has('\\Noselect')).find(f=>f.specialUse==='\\Drafts' || f.flags?.has('\\Drafts')) || folders.find(f=>/^(drafts?|임시(?:저장|보관|편지|메일)함?)$/i.test(f.name));
   if (!folder) throw Error('IMAP 임시보관함을 찾을 수 없습니다.');
@@ -63,22 +63,19 @@ export async function appendDraft(client,provider,email,draft,beforeWrite) {
   return {remoteUrl,remoteMessageId};
 }
 
-export async function mailplugReplyUid(client,messageId) {
-  await client.mailboxOpen('INBOX',{readOnly:true});
-  const matches=await client.search({header:{'Message-ID':messageId}},{uid:true});
-  if (matches.length!==1) return null;
-  const mail=await client.fetchOne(matches[0],{envelope:true},{uid:true});
-  return mail?.envelope?.messageId===messageId ? matches[0] : null;
-}
-
 export async function findMailplugDraft(client,draft,receipt) {
-  const box=(await client.list()).find(b=>b.specialUse==='\\Drafts' || b.flags?.has('\\Drafts'));
-  if (!box) return null;
-  await client.mailboxOpen(box.path,{readOnly:true});
-  const ids=receipt.remoteId?[receipt.remoteId]:await client.search({header:{'Message-ID':receipt.remoteMessageId}},{uid:true});
-  if(ids.length!==1)return null;
-  const mail=await client.fetchOne(ids[0],{envelope:true},{uid:true});
-  if (!mail?.envelope || mail.envelope.subject!==draft.subject ||
-      (receipt.remoteMessageId && mail.envelope.messageId!==receipt.remoteMessageId)) return null;
-  return {...receipt,remoteId:ids[0],...(mail.envelope.messageId?{remoteMessageId:mail.envelope.messageId}:{})};
+  // The caller selects the drafts mailbox on this connection before checking receipts.
+  if (!receipt.remoteId && !receipt.remoteMessageId) return null;
+  let ids=receipt.remoteId?[receipt.remoteId]:await client.search({header:{'Message-ID':receipt.remoteMessageId}},{uid:true});
+  // Some Mailplug mailboxes return no Message-ID search hits even though FETCH returns the ID.
+  if (!receipt.remoteId && !ids.length) ids=await client.search({header:{subject:draft.subject}},{uid:true});
+  let match=null;
+  for(const uid of ids){
+    const mail=await client.fetchOne(uid,{envelope:true},{uid:true});
+    if(!mail?.envelope || mail.envelope.subject!==draft.subject ||
+        (receipt.remoteMessageId && mail.envelope.messageId!==receipt.remoteMessageId))continue;
+    if(match)return null;
+    match={...receipt,remoteId:uid,...(mail.envelope.messageId?{remoteMessageId:mail.envelope.messageId}:{})};
+  }
+  return match;
 }

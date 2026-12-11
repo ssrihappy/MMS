@@ -13,14 +13,14 @@ for cmd in curl xz sha256sum tar flock useradd systemctl; do
     command -v "$cmd" >/dev/null || die "Required command missing: $cmd"
 done
 
-version=0.2.5
+version=0.2.6
 node_version=24.23.0
 case "$(uname -m)" in
     x86_64) arch=x64; node_sha=2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369 ;;
     aarch64|arm64) arch=arm64; node_sha=2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b ;;
     *) die "The system installer supports x86_64 and arm64. Use the npm package with a compatible Node.js on other architectures." ;;
 esac
-package_sha=29f47701a091c8f6ca820ab4cd2d4556d4007802d56b5bc477842253ed074efe
+package_sha=3df84438a0ea6f023a83cf16be75617a76e8ef012105b8abf451bb571d2cf0c8
 base=/opt/mms-lxc
 release="$base/mms-$version-node-$node_version-$arch"
 service=mms-lxc.service

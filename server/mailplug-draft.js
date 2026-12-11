@@ -6,8 +6,7 @@ export function mailplugDraftHtml(body) {
   return '<p>' + text.replace(/\r\n?|\n/g, '<br>') + '</p>';
 }
 
-export async function mailplugDraftFile(email, draft) {
-  const remoteMessageId = '<' + randomUUID() + '@' + email.split('@')[1] + '>';
+export async function mailplugDraftFile(email, draft, remoteMessageId = '<' + randomUUID() + '@' + email.split('@')[1] + '>') {
   const bytes = await new MailComposer({
     messageId: remoteMessageId, from: email, to: draft.to, cc: draft.cc || undefined,
     subject: draft.subject, html: mailplugDraftHtml(draft.body),

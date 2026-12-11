@@ -165,6 +165,7 @@ test('briefing and repository open original mail and download its attachments, i
     const downloadPath='/api/drafts/'+draft.id+'/mailplug-file';
     const request=page.waitForRequest(r=>new URL(r.url()).pathname===downloadPath);
     const file=page.waitForEvent('download');
+    await editor.getByText('EML 파일로 내보내기',{exact:true}).click();
     await editor.getByRole('button',{name:'초안 파일 받기 (.eml)'}).click();
     assert.deepEqual((await request).postDataJSON(),{from:account,to:'',cc:'',subject:draft.subject,body:'편집 중인 본문',updatedAt:draft.updatedAt});
     assert.match((await file).suggestedFilename(),/\.eml$/);

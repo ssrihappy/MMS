@@ -41,8 +41,9 @@ export function createMailAccess({account,provider,credential,workspace},client=
       current[protocol]=success();
       return result;
     } catch (error) {
+      if (error.code==='draft_conflict' || error.code==='draft_save_unknown') throw error;
       current[protocol]=failure(error);
-      if (error.code==='sent_folder_missing' || error.code==='draft_save_unknown') throw error;
+      if (error.code==='sent_folder_missing') throw error;
       throw Object.assign(Error(protocol.toUpperCase()+' '+current[protocol].detail),{code:denied(error)?'mail_login_required':'mail_connection_failed'});
     }
   }

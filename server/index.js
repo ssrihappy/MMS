@@ -27,12 +27,12 @@ import {draftRecipients,replyDraftFields} from './draft-reply.js';
 import { mailAddress, parseOriginal, restoreOriginal, replySource } from './pop3.js';
 import {mailAccounts} from './mail-accounts.js';
 import {mailProviders} from '../shared/mail-providers.js';
-import {appendDraft,findMailplugDraft,mailplugReplyUid} from './provider-imap.js';
+import {appendDraft} from './provider-imap.js';
+import {saveMailplugImapDraft} from './mailplug-imap-draft.js';
 import {checkMailAccess,createMailAccess} from './mail-access.js';
 import {mailPollMs} from '../shared/mail-poll.js';
 import { gmailMessageUrl, originalView, webmailMessageUrl } from './original-view.js';
 import { createBrowserMail } from './browser-mail.js';
-import {serverViewerAvailable} from './mailplug-login.js';
 import { createMailSync } from './mail-sync.js';
 import { createWaiting } from './waiting.js';
 import {mailPreview,sendMailAttachment} from './mail-preview.js';
@@ -217,7 +217,7 @@ app.get('/api/state',(req,res)=>{
   res.set('Cache-Control','no-store').json({
     settingsRevision,importsPaused,localBrowserAvailable:process.platform==='win32' || !!process.env.DISPLAY,modelCatalogs:modelCatalogs(settings()),
     mailAccounts:accounts.list.map(a=>({...a,send:a.email===accounts.sender,connected:!!vault.get('mail:'+a.email),protocols:openMailbox(a.email).access.protocols,sync:openMailbox(a.email).sync.state})),
-    mailplugBrowserImport:canImportMailplug(),sendAccount:accounts.sender,senderWeb:mailbox.provider==='mailplug'?settings().webmailUrl:mailProviders[mailbox.provider].web,
+    mailplugBrowserImport:true,sendAccount:accounts.sender,senderWeb:mailbox.provider==='mailplug'?settings().webmailUrl:mailProviders[mailbox.provider].web,
     threads,
     todos:work.flatMap(b=>b.workspace.list('todos')),notes:store.list('notes'),drafts:accounts.sender || !accounts.list.length?workspace.list('drafts'):[],settings:settings(),
     sentItems,waiting:sentItems.filter(m=>m.status==='waiting'),waitingSync:mailbox.waiting.state,
@@ -579,6 +579,8 @@ app.put('/api/drafts/:id',(req,res)=>{
   if (['sent','sending','send_unknown','preparing_transfer','saving_remote','save_unknown'].includes(draft.status))
     throw Object.assign(Error('현재 상태에서는 초안을 수정할 수 없습니다.'),{status:409});
   if (draft.status==='saved') throw Error('이미 웹메일에 저장된 초안입니다.');
+  if(req.body.updatedAt!==undefined && req.body.updatedAt!==draft.updatedAt)
+    throw Object.assign(Error('초안이 변경되었습니다. 다시 열어 확인해 주세요.'),{status:409});
   const recipients=draftRecipients(req.body.to,req.body.cc ?? draft.cc);
   if (draft.originalQuote && typeof req.body.includeOriginal==='boolean') draft.includeOriginal=req.body.includeOriginal;
   res.json(workspace.put('drafts',{...draft,...recipients,subject:text(req.body.subject),body:text(req.body.body),
@@ -587,9 +589,6 @@ app.put('/api/drafts/:id',(req,res)=>{
 });
 // Older clients must not interpret a draft save as a successful delivery.
 app.post('/api/drafts/:id/send',(req,res)=>res.status(410).json({error:'웹메일 임시보관함에서 받는 사람과 내용을 확인한 뒤 보내기를 눌러 주세요.'}));
-function canImportMailplug() {
-  return process.platform==='win32' || !!process.env.DISPLAY || !!process.env.WAYLAND_DISPLAY || serverViewerAvailable() || webmail.status().sessionAvailable;
-}
 app.post('/api/mail/draft-login',async(req,res)=>{
   const sender=requireSender();
   if(switching || sender.provider!=='mailplug' || req.body?.from!==sender.account) throw Error('현재 Mailplug 발신 계정을 확인해 주세요.');
@@ -611,17 +610,12 @@ app.post('/api/drafts/:id/save',async(req,res)=>{
   const mailbox=requireSender(),config=settings();
   if (switching) throw Error('메일 계정 연결이 끝난 뒤 다시 시도해 주세요.');
   const {provider,account}=mailbox;
-  if (provider==='mailplug' && !canImportMailplug())
-    throw Error('초안에서 EML 파일을 받아 Mailplug 임시 보관함으로 가져오세요.');
-  const save=provider==='mailplug'
-    ? async(draft,start)=>{
-        const parentId=draft.messageId && await mailbox.access.imap(c=>mailplugReplyUid(c,draft.messageId)).catch(()=>null);
-        return webmail.saveDraft(config,account,draft,start,{parentId,
-          verifyImap:receipt=>mailbox.access.imap(c=>findMailplugDraft(c,draft,receipt))});
-      }
-    : (draft,start)=>mailbox.access.imap(c=>appendDraft(c,provider,account,draft,start));
-  res.json(await transferDraft(mailbox,req.params.id,req.body,save,emit,
-    ()=>mailbox.waiting.afterDraft(config).catch(()=>{})));
+  const onSaved=()=>mailbox.waiting.afterDraft(config).catch(()=>{});
+  if(provider==='mailplug'){
+    return res.json(await saveMailplugImapDraft(mailbox,req.params.id,req.body,config.webmailUrl,emit,onSaved));
+  }
+  const save=(draft,start)=>mailbox.access.imap(c=>appendDraft(c,provider,account,draft,start));
+  res.json(await transferDraft(mailbox,req.params.id,req.body,save,emit,onSaved));
 });
 registerUpdates(app, dataDirectory, shutdown);
 app.put('/api/settings',(req,res)=>{

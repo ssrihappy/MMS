@@ -65,3 +65,14 @@ test('IMAP confirms the specific receipt before accepting a draft import',async(
   assert.equal(await findMailplugDraft(client,draft,{remoteMessageId:'<old@example.test>'}),null);
   assert.equal(await findMailplugDraft(client,{subject:'다른 제목'},{remoteId:24}),null);
 });
+
+test('Mailplug verifies the Message-ID from FETCH when its header search returns no results',async()=>{
+  const matches=new Map([[24,'<unrelated@example.test>'],[25,'<draft@example.test>']]);
+  const client={list:async()=>[{specialUse:'\\Drafts',path:'Drafts'}],mailboxOpen:async()=>{},
+    search:async query=>query.header.subject?[...matches.keys()]:[],
+    fetchOne:async uid=>({envelope:{subject:'공통 제목',messageId:matches.get(uid)}})};
+  const receipt={remoteMessageId:'<draft@example.test>'},draft={subject:'공통 제목'};
+  assert.equal((await findMailplugDraft(client,draft,receipt)).remoteId,25);
+  matches.set(26,receipt.remoteMessageId);
+  assert.equal(await findMailplugDraft(client,draft,receipt),null);
+});
