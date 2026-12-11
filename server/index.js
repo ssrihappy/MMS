@@ -32,6 +32,7 @@ import {checkMailAccess,createMailAccess} from './mail-access.js';
 import {mailPollMs} from '../shared/mail-poll.js';
 import { gmailMessageUrl, originalView, webmailMessageUrl } from './original-view.js';
 import { createBrowserMail } from './browser-mail.js';
+import {serverViewerAvailable} from './mailplug-login.js';
 import { createMailSync } from './mail-sync.js';
 import { createWaiting } from './waiting.js';
 import {mailPreview,sendMailAttachment} from './mail-preview.js';
@@ -587,8 +588,17 @@ app.put('/api/drafts/:id',(req,res)=>{
 // Older clients must not interpret a draft save as a successful delivery.
 app.post('/api/drafts/:id/send',(req,res)=>res.status(410).json({error:'웹메일 임시보관함에서 받는 사람과 내용을 확인한 뒤 보내기를 눌러 주세요.'}));
 function canImportMailplug() {
-  return process.platform==='win32' || !!process.env.DISPLAY || !!process.env.WAYLAND_DISPLAY || webmail.status().sessionAvailable;
+  return process.platform==='win32' || !!process.env.DISPLAY || !!process.env.WAYLAND_DISPLAY || serverViewerAvailable() || webmail.status().sessionAvailable;
 }
+app.post('/api/mail/draft-login',async(req,res)=>{
+  const sender=requireSender();
+  if(switching || sender.provider!=='mailplug' || req.body?.from!==sender.account) throw Error('현재 Mailplug 발신 계정을 확인해 주세요.');
+  res.set('Cache-Control','no-store').json(await webmail.startDraftLogin(settings(),sender.account));
+});
+app.get('/api/mail/draft-login',(req,res)=>{
+  const sender=requireSender(),state=webmail.draftLoginState();
+  res.set('Cache-Control','no-store').json(state.account===sender.account?state:{phase:'idle'});
+});
 app.post('/api/drafts/:id/mailplug-file',async(req,res)=>{
   const mailbox=requireSender();
   if (switching || mailbox.provider!=='mailplug') throw Error('Mailplug 발신 계정을 확인해 주세요.');

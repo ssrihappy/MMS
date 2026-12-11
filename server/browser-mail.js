@@ -1,6 +1,8 @@
 import {parseOriginal} from './pop3.js';
 import {mailplugDraftFile} from './mailplug-draft.js';
 import {composeMailplugDraft,findWebDraft} from './mailplug-compose.js';
+import {createDraftLogin} from './mailplug-login.js';
+import {mailplugSignInRequired,openMailplugAccount} from './mailplug-session.js';
 ﻿import { chromium } from 'playwright';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -18,8 +20,9 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
   let context = null, page = null, busy = false, status = 'closed', lastError = null, lastMethod = null;
   let mode = null, autoSyncEnabled = true;
   const profileDirectory = resolve(directory, 'mail-browser');
+  const draftLogin=createDraftLogin(directory,launcher);
   const hasProfile = () => ['Default/Network/Cookies', 'Default/Cookies'].some(path => existsSync(resolve(profileDirectory, path)));
-  const ensureIdle = () => { if (busy) throw Error('브라우저 메일 작업이 진행 중입니다.'); };
+  const ensureIdle = () => { if (busy || draftLogin.busy) throw Error('브라우저 메일 작업이 진행 중입니다.'); };
   const loginRequired = () => {
     status = 'login_required'; lastMethod = null;
     return Object.assign(Error('저장된 메일 로그인이 없거나 만료되었습니다. 설정에서 메일 로그인을 한 번 완료해 주세요. 이후에는 창 없이 동기화합니다.'), { code: 'mail_login_required' });
@@ -29,7 +32,7 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
   const root = settings => settings.mailSelectors.frame ? page.frameLocator(settings.mailSelectors.frame) : page;
   const apiFetch = async (script, arg) => { try { return await page.evaluate(script, arg); } catch { return null; } };
 
-  async function ensurePage(settings, headless, navigate = false) {
+  async function ensureContext(headless) {
     let cookies;
     if (context && mode !== (headless ? 'background' : 'login')) {
       cookies = await context.cookies();
@@ -40,18 +43,23 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
         const opened = await launcher.launchPersistentContext(profileDirectory, {
           channel: 'chrome', headless, viewport: headless ? { width: 1280, height: 900 } : null, acceptDownloads: false,
           chromiumSandbox: false, ignoreDefaultArgs: ['--enable-automation'],
-          args: ['--no-first-run', '--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled', '--restore-last-session'],
+          args: ['--no-first-run', '--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled', '--restore-last-session',
+            ...(process.platform==='linux'?['--disable-gpu','--renderer-process-limit=2','--disable-dev-shm-usage','--disk-cache-size=16777216']:[])],
           ignoreHTTPSErrors: false,
         });
         context = opened; mode = headless ? 'background' : 'login';
         context.on('close', () => { if (context === opened) { context = null; page = null; mode = null; status = 'closed'; } });
         if (cookies?.length) await context.addCookies(cookies);
-        // Restored tabs can redirect while loading. Give the collector its own page.
-        page = await context.newPage();
-        navigate = true;
       } catch { throw Error('메일 세션을 시작하지 못했습니다. Chrome 설치와 기존 MMS 메일 프로필 사용 여부를 확인해 주세요.'); }
     }
-    page = page && !page.isClosed() ? page : context.pages()[0] || await context.newPage();
+  }
+  async function ensurePage(settings, headless, navigate = false) {
+    await ensureContext(headless);
+    if (!page || page.isClosed()) {
+      // Restored tabs can redirect while loading. Give the collector its own page.
+      page = await context.newPage();
+      navigate = true;
+    }
     if (navigate || !page.url().startsWith(originOf(settings) + '/')) {
       try { await page.goto(mailUrl(settings.webmailUrl), { waitUntil: 'domcontentloaded', timeout: 30000 }); }
       catch {
@@ -167,7 +175,14 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
   }
 
   return {
-    status() { return { status, connected: status === 'ready', open: mode === 'login' && !!page && !page.isClosed(), background: mode === 'background', sessionAvailable: autoSyncEnabled && (!!context || hasProfile()), busy, method: lastMethod, error: lastError }; },
+    draftLoginState:()=>draftLogin.state(),
+    async startDraftLogin(settings,account) {
+      if(draftLogin.busy)return draftLogin.start(originOf(settings),account);
+      ensureIdle();busy=true;
+      try {if(context)await context.close();return draftLogin.start(originOf(settings),account);}
+      finally {busy=false;}
+    },
+    status() { return { status, connected: status === 'ready', open: mode === 'login' && !!page && !page.isClosed(), background: mode === 'background', sessionAvailable: autoSyncEnabled && (!!context || hasProfile()), busy:busy || draftLogin.busy, method: lastMethod, error: lastError }; },
     async open(settings) {
       ensureIdle(); busy = true;
       try {
@@ -184,8 +199,9 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
       const closeAfter=!context && hasProfile();
       let uploadPage, popup, writing=false;
       try {
+        if(!context && !hasProfile()) throw mailplugSignInRequired();
         const headless=mode==='background' || !context && hasProfile();
-        await ensurePage(settings,headless);
+        await ensureContext(headless);
         const origin=originOf(settings);
         async function confirm(receipt) {
           const found=await verifyImap?.(receipt).catch(()=>null) || await findWebDraft(context,origin,draft,receipt);
@@ -204,16 +220,7 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
         }
         uploadPage=await context.newPage();
         const settingsUrl=originOf(settings)+'/mail/setting/mailboxes';
-        const [profileResponse]=await Promise.all([
-          uploadPage.waitForResponse(r=>{
-            const url=new URL(r.url());
-            return url.protocol==='https:' && /(^|\.)mailplug\.(com|co\.kr)$/.test(url.hostname) &&
-              url.pathname==='/api/v2/mail/me/profile' && r.ok();
-          },{timeout:headless?20000:180000}),
-          uploadPage.goto(settingsUrl,{waitUntil:'domcontentloaded'})
-        ]);
-        const profile=await profileResponse.json();
-        if (profile.emailAddress?.toLowerCase()!==account) throw Error('Mailplug 웹메일에 초안과 같은 계정으로 로그인해 주세요.');
+        await openMailplugAccount(uploadPage,settingsUrl,account,headless?20000:180000);
         if (new URL(uploadPage.url()).pathname!=='/mail/setting/mailboxes')
           await uploadPage.goto(settingsUrl,{waitUntil:'domcontentloaded'});
         const folder=uploadPage.getByRole('row').filter({has:uploadPage.getByText('임시 보관함',{exact:true})});
@@ -230,6 +237,7 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
         return await confirm({remoteMessageId,remoteUrl:origin+'/mail/draft'});
       } catch (error) {
         if (writing) throw Object.assign(Error('저장 결과를 확인하지 못했습니다. Mailplug 임시 보관함을 확인해 주세요.'),{code:'draft_save_unknown'});
+        if(error.code==='mail_login_required') throw mailplugSignInRequired();
         if (error.name==='TimeoutError') throw Error('Mailplug 로그인 또는 가져오기 화면을 확인하지 못했습니다. 초안 파일 받기 (.eml)로도 가져올 수 있습니다.');
         throw error;
       } finally {
@@ -448,7 +456,7 @@ export function createBrowserMail(directory, { launcher = chromium } = {}) {
       await rm(profileDirectory,{recursive:true,force:true,maxRetries:3});
       autoSyncEnabled=true; status='closed'; lastMethod=null; lastError=null;
     },
-    async close() { if (context) await context.close(); },
+    async close() { await draftLogin.close();if (context) await context.close(); },
   };
   async function collectDom(store, settings) {
     lastMethod = 'dom';

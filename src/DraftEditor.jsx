@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {draftBodyWithOriginal} from '../shared/draft-reply.js';
 import DraftLanguageSelect from './DraftLanguageSelect.jsx';
+import MailplugLogin from './MailplugLogin.jsx';
 import { X, Copy, ExternalLink, FolderInput } from 'lucide-react';
 
 const labels = { sent:'발송 완료', sending:'발송 중', send_unknown:'발송 여부 확인 필요', saved:'웹메일 임시저장됨',
@@ -101,6 +102,7 @@ export default function DraftEditor({ draft, run, api, account, webmailUrl, mail
     {canSend && /첨부/.test(d.body) && <p className="hint warning">첨부 파일이 필요하면 웹메일에서 파일을 추가하고 발송해 주세요.</p>}
     {draft.sendError && <p className="hint warning" role="status">{draft.sendError}</p>}
     <div className="inline">
+      {mailplug && browserImport && account && (!locked || d.status==='saved' && !d.remoteId) && <MailplugLogin api={api} account={account} required={draft.needsMailplugLogin}/>}
       {!locked && <DraftLanguageSelect value="" onChange={translate} disabled={pending || !d.subject?.trim() || !d.body?.trim()}
         placeholder={translating?'번역 중…':'번역'}/>}
       {!locked && <button className="button" disabled={pending || !dirty} onClick={save}>수정 저장</button>}

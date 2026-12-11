@@ -1,7 +1,7 @@
 import {mailplugDraftHtml} from './mailplug-draft.js';
+import {openMailplugAccount} from './mailplug-session.js';
 
 const writePath='/api/v2/mail/sendMail';
-const profilePath='/api/v2/mail/me/profile';
 const providerRequest=(url,path)=>{
   const u=new URL(url);
   return u.protocol==='https:' && /(^|\.)mailplug\.(com|co\.kr)$/.test(u.hostname) &&
@@ -53,16 +53,12 @@ async function editor(page) {
 
 export async function composeMailplugDraft(context,origin,account,draft,beforeWrite,{parentId,loginTimeout=20000}={}) {
   const tab=await context.newPage();
-  let compose=tab,writing=false,armed=false;
+  let compose=tab,writing=false,armed=false,step='메일 쓰기 화면 열기';
   const to=addresses(draft.to),cc=addresses(draft.cc);
   try {
     const detail=parentId && tab.waitForResponse(r=>r.ok() && providerRequest(r.url(),
       new RegExp('^/api/v2/mail/mailboxes/\\d+/messages/'+parentId+'$')),{timeout:15000}).catch(()=>null);
-    const [profile]=await Promise.all([
-      tab.waitForResponse(r=>r.ok()&&providerRequest(r.url(),profilePath),{timeout:loginTimeout}),
-      tab.goto(origin+(parentId?'/mail/inbox/messages/'+parentId:'/mail/write'),{waitUntil:'domcontentloaded'})
-    ]);
-    if ((await profile.json()).emailAddress?.toLowerCase()!==account) throw Error('Mailplug 웹메일에 초안과 같은 계정으로 로그인해 주세요.');
+    await openMailplugAccount(tab,origin+(parentId?'/mail/inbox/messages/'+parentId:'/mail/write'),account,loginTimeout);
     if (parentId) {
       const response=await detail;
       let originalId=response && (await response.json()).internetMessageId;
@@ -89,6 +85,7 @@ export async function composeMailplugDraft(context,origin,account,draft,beforeWr
       writing=true;
       await route.fallback();
     });
+    step='제목 및 수신자 입력';
     await compose.locator('#input-subject').fill(draft.subject);
     await setRecipients(compose,'to',to);
     await setRecipients(compose,'cc',cc);
@@ -101,7 +98,7 @@ export async function composeMailplugDraft(context,origin,account,draft,beforeWr
       selection.removeAllRanges();selection.addRange(range);
       if (!node.ownerDocument.execCommand('insertHTML',false,html)) throw Error('Mailplug 편집기에 본문을 입력하지 못했습니다.');
     },mailplugDraftHtml(draft.body));
-    armed=true;
+    step='임시저장 요청 확인';armed=true;
     const [response]=await Promise.all([
       compose.waitForResponse(r=>writing&&providerRequest(r.url(),writePath)&&r.request().postDataJSON()?.transferMode==='save',{timeout:20000}),
       compose.getByRole('button',{name:/^임시\s*저장$/}).click()
@@ -111,7 +108,7 @@ export async function composeMailplugDraft(context,origin,account,draft,beforeWr
     return {remoteId:id,remoteUrl:origin+'/mail/draft'};
   } catch (error) {
     if (writing) throw uncertain();
-    if (error.name==='TimeoutError') throw Error('Mailplug 로그인과 메일 쓰기 화면을 확인한 뒤 다시 시도해 주세요.');
+    if (error.name==='TimeoutError') throw Error('Mailplug에서 '+step+' 단계의 응답이 지연됐습니다. 잠시 후 다시 시도해 주세요.');
     throw error;
   } finally {
     if (compose!==tab) await compose.close().catch(()=>{});

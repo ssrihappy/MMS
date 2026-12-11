@@ -38,9 +38,10 @@ export async function transferDraft(mailbox,id,input,save,emit,onSaved=()=>{}) {
   try {
     remote=await save({...draft,body:draftBodyWithOriginal(draft)},()=>workspace.put('drafts',{...draft,status:'saving_remote'}));
   } catch(error) {
-    workspace.put('drafts',{...draft,status:error.code==='draft_save_unknown'?'save_unknown':draft.status,sendError:error.message});
+    workspace.put('drafts',{...draft,status:error.code==='draft_save_unknown'?'save_unknown':draft.status,sendError:error.message,
+      needsMailplugLogin:error.code==='mailplug_login_required'});
     emit();throw error;
   }
-  const result=workspace.put('drafts',{...draft,remoteMessageId:null,...remote,status:'saved',sendError:null});
+  const result=workspace.put('drafts',{...draft,remoteMessageId:null,...remote,status:'saved',sendError:null,needsMailplugLogin:false});
   emit();onSaved();return result;
 }
