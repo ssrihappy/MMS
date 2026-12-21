@@ -3,7 +3,7 @@ import {mailplugDraftFile} from './mailplug-draft.js';
 import {composeMailplugDraft,findWebDraft} from './mailplug-compose.js';
 import {createDraftLogin} from './mailplug-login.js';
 import {mailplugSignInRequired,openMailplugAccount} from './mailplug-session.js';
-﻿import { chromium } from 'playwright';
+import { chromium } from 'playwright-core';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';

@@ -17,6 +17,9 @@ import { registerUpdates } from './update-routes.js';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStore,seed,markdown,mailboxStore } from './store.js';
+import { isStorageFull, storageMessage } from './storage.js';
+import { prepareOriginal } from './mail-storage.js';
+import { registerStorage } from './storage-routes.js';
 import { createDiscord } from './integrations.js';
 import { migrateSettings,parseSettings,parseLocalToken } from './settings.js';
 import { createVault } from './vault.js';
@@ -82,13 +85,34 @@ let switching = false;
 let resetting=false, activeRequests=0, settingsRevision=0;
 let importsPaused=!!store.get('meta','imports-paused');
 function resumeImports() {
-  store.remove('meta','imports-paused');
+  if (importsPaused) store.remove('meta','imports-paused');
+  importsPaused=false;
+}
+function saveMailLogin(account,provider,roles,credential) {
+  // Publish the new in-memory roles only after all SQLite writes commit.
+  const next=mailAccounts(store);
+  const key='mail:'+account;
+  const current=next.get(account);
+  let box=contexts.get(account);
+  mailbox.workspace.transaction(()=>{
+    if (vault.persistent) vault.setSync(key,credential);
+    if (!current || current.receive!==roles.receive || (next.sender===account)!==roles.send)
+      next.update(account,provider,roles);
+    // First use initializes import history, migrations and the analysis clock.
+    box ??= buildMailbox(account,provider);
+    if (importsPaused) store.remove('meta','imports-paused');
+  });
+  if (!vault.persistent) vault.setSync(key,credential);
+  accounts=next;
+  contexts.set(account,box);
   importsPaused=false;
 }
 app.use((req,res,next)=>{
   if (!req.path.startsWith('/api/') && req.path!=='/auth/callback') return next();
   if (resetting) return res.status(409).json({error:'데이터 초기화 중입니다.'});
-  if (['/api/state','/api/events'].includes(req.path) || req.path.startsWith('/api/reset/')) return next();
+  if (optimizing() && (req.path.startsWith('/api/reset/') || req.path==='/api/updates/apply' || req.path==='/api/mail/sync'))
+    return res.status(409).json({error:'저장 공간 최적화가 끝나면 다시 시도해 주세요.'});
+  if (['/api/state','/api/events','/api/storage'].includes(req.path) || req.path.startsWith('/api/reset/')) return next();
   activeRequests++;
   res.once('close',()=>activeRequests--);
   next();
@@ -100,9 +124,11 @@ function modelCatalogs(config) {
   }));
 }
 function openMailbox(account) {
-  if (contexts.has(account)) return contexts.get(account);
+  if (!contexts.has(account)) contexts.set(account,buildMailbox(account,accounts.get(account)?.provider || 'mailplug'));
+  return contexts.get(account);
+}
+function buildMailbox(account,provider) {
   const workspace = mailboxStore(store, account);
-  const provider=accounts.get(account)?.provider || 'mailplug';
   const credential=()=>vault.get('mail:'+account);
   const access=createMailAccess({account,provider,workspace,credential});
   const roles=()=>({receive:!!accounts.get(account)?.receive,send:!!account && accounts.sender===account});
@@ -114,6 +140,7 @@ function openMailbox(account) {
     status: () => ({sessionAvailable:roles().receive && !!credential()?.password,busy:switching || resetting || importsPaused}),
     async collect() {
       if (!roles().receive) throw Error('이 계정의 수신을 먼저 선택해 주세요.');
+      store.checkMailSpace();
       return access.inbox(settings(workspace).maxSyncMessages);
     },
   };
@@ -171,16 +198,14 @@ function openMailbox(account) {
           source = await webmail.readSentSource(settings(workspace),account,mail);
         }
         if (!source) throw Error('보낸메일함에서 원본을 찾을 수 없습니다.');
-        workspace.putOriginal(key,source);
+        workspace.putOriginal(key,await prepareOriginal(source));
         return source;
       };
       pendingOriginals.set(key,load().finally(()=>pendingOriginals.delete(key)));
     }
     return pendingOriginals.get(key);
   }
-  const box={account,provider,workspace,sentSource,access,sync,todoAnalysis,todoStatus,waiting,ensureOriginal};
-  contexts.set(account,box);
-  return box;
+  return {account,provider,workspace,sentSource,access,sync,todoAnalysis,todoStatus,waiting,ensureOriginal};
 }
 const primary=()=>openMailbox(accounts.sender || accounts.list.find(a=>a.receive)?.email || '');
 let mailbox=primary();
@@ -242,9 +267,14 @@ app.post('/api/mail/login', async(req,res)=>{
     const protocols=await checkMailAccess(provider,account,password,roles);
     if (!Object.values(protocols).some(check=>check.ok))
       throw Error(Object.entries(protocols).map(([name,check])=>name.toUpperCase()+' '+check.detail).join(' / '));
-    await vault.set('mail:'+account,{password,protocols});
-    accounts.update(account,provider,roles);
-    resumeImports();mailbox=primary();
+    try {
+      saveMailLogin(account,provider,roles,{password,protocols});
+    } catch(error) {
+      if (!isStorageFull(error)) throw error;
+      return res.status(507).json({code:'storage_full',error:
+        '메일 인증 후 앱 비밀번호를 저장하지 못했습니다. '+storageMessage(dataDirectory)});
+    }
+    mailbox=primary();
     const box=openMailbox(account);
     box.access.reset(protocols);
     box.sync.resetFailures();
@@ -617,7 +647,13 @@ app.post('/api/drafts/:id/save',async(req,res)=>{
   const save=(draft,start)=>mailbox.access.imap(c=>appendDraft(c,provider,account,draft,start));
   res.json(await transferDraft(mailbox,req.params.id,req.body,save,emit,onSaved));
 });
-registerUpdates(app, dataDirectory, shutdown);
+function backgroundBusy() {
+  return [...contexts.values()].some(box=>box.sync.state.running || box.sync.state.classifying ||
+    box.waiting.state.running || box.waiting.state.collecting || box.todoAnalysis.state.running);
+}
+const inspectUpdates = registerUpdates(app, dataDirectory, shutdown);
+const optimizing = registerStorage(app,dataDirectory,store.db,inspectUpdates,
+  () => activeRequests>1 || backgroundBusy() || switching || webmail.status().busy);
 app.put('/api/settings',(req,res)=>{
   const before=settings(), next=parseSettings(before,req.body);
   for (const [provider,effort] of Object.entries(req.body.aiEfforts || {})) {
@@ -647,6 +683,8 @@ app.post('/api/mail/sync',async(req,res)=>{
   if(!boxes.length) throw Error('수신할 계정을 선택해 주세요.');
   resumeImports();
   const results=await Promise.allSettled(boxes.map(b=>b.sync.synchronize()));
+  const storageFailure=results.find(r=>r.status==='rejected' && (isStorageFull(r.reason) || r.reason.code==='storage_low'));
+  if (storageFailure) throw storageFailure.reason;
   const errors=results.flatMap((r,i)=>r.status==='rejected'?[boxes[i].account+' · '+r.reason.message]:[]);
   if(errors.length) throw Error(errors.join(' / '));
   res.json(results[0].value);
@@ -655,8 +693,7 @@ app.post('/api/notify/discord/test',async(req,res)=>{await discord.send('알림 
 app.post('/api/reset/:scope',async(req,res)=>{
   const {scope}=req.params;
   if (!['mail','work','accounts'].includes(scope) || req.body?.confirm!==scope) throw Error('초기화할 데이터를 확인해 주세요.');
-  const busy=[...contexts.values()].some(box=>box.sync.state.running || box.sync.state.classifying || box.waiting.state.running || box.waiting.state.collecting || box.todoAnalysis.state.running);
-  if (busy || activeRequests || switching || webmail.status().busy) return res.status(409).json({error:'진행 중인 작업이 끝난 뒤 초기화를 다시 시도해 주세요.'});
+  if (backgroundBusy() || activeRequests || switching || webmail.status().busy) return res.status(409).json({error:'진행 중인 작업이 끝난 뒤 초기화를 다시 시도해 주세요.'});
   resetting=true;
   try {
     if (scope==='accounts') {
@@ -685,7 +722,15 @@ app.post('/api/reset/:scope',async(req,res)=>{
     res.json({ok:true});
   } finally { resetting=false; emit(); }
 });
-app.use('/api',(err,req,res,next)=>res.status(err.status||400).json({error:err.message||'요청을 처리하지 못했습니다.'}));
+app.use('/api',(err,req,res,next)=>{
+  if (err.code==='storage_low') return res.status(507).json({code:err.code,error:err.message});
+  if (isStorageFull(err)) {
+    const operation=req.method==='DELETE' && req.path.startsWith('/drafts/')
+      ? '초안을 삭제하지 못했습니다. 삭제할 때도 임시 공간이 필요합니다. ' : '';
+    return res.status(507).json({code:'storage_full',error:operation+storageMessage(dataDirectory)});
+  }
+  res.status(err.status||400).json({error:err.message||'요청을 처리하지 못했습니다.'});
+});
 app.use('/api',(req,res)=>res.status(404).json({error:'API를 찾을 수 없습니다.'}));
 if (process.argv.includes('--production') || process.env.NODE_ENV === 'production') {
   const dist = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -702,10 +747,15 @@ if (process.argv.includes('--production') || process.env.NODE_ENV === 'productio
   app.use(vite.middlewares);
 }
 function pollMail() {
-  if (switching || resetting || importsPaused) return;
+  if (switching || resetting || optimizing() || importsPaused) return;
   for (const box of receiveBoxes()) {
     for (const t of box.workspace.list('threads')) if (t.state==='on_hold' && t.snoozeUntil && new Date(t.snoozeUntil)<=new Date()) {
-      box.workspace.put('threads',{...t,state:'open',snoozeUntil:null});emit();
+      try { box.workspace.put('threads',{...t,state:'open',snoozeUntil:null});emit(); }
+      catch (error) {
+        if (!isStorageFull(error)) throw error;
+        box.sync.state.error=storageMessage(dataDirectory);
+        break;
+      }
     }
     box.sync.tick({scheduled:true}).catch(()=>{});
   }
@@ -714,7 +764,7 @@ function pollMail() {
 }
 setInterval(pollMail,mailPollMs).unref();
 setInterval(()=>{
-  if (switching || resetting || importsPaused) return;
+  if (switching || resetting || optimizing() || importsPaused) return;
   for (const box of workBoxes()) if (box.account) box.todoAnalysis.tick();
 },30000).unref();
 const server=app.listen(port,'127.0.0.1',()=>{

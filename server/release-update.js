@@ -1,24 +1,15 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { renameSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import manifest from '../package.json' with { type: 'json' };
+import { newer, stable } from './update-cache.js';
+import { checkUpdateSpace } from './storage.js';
 
-const execute = promisify(execFile);
+export { newer };
 export const repository = 'https://github.com/ssrihappy/MMS';
-const stable = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
-
-export function newer(version, current) {
-  if (!stable.test(version) || !stable.test(current)) return false;
-  const parts = current.split('.').map(Number);
-  for (const [i, part] of version.split('.').entries()) {
-    if (+part !== parts[i]) return +part > parts[i];
-  }
-  return false;
-}
 
 export async function latestRelease(current, request = fetch) {
   const response = await request('https://api.github.com/repos/ssrihappy/MMS/releases/latest', {
@@ -81,11 +72,18 @@ export async function stageRelease(directory, release, request = fetch) {
       chunks.push(chunk);
     }
     if (size !== release.size || 'sha256:' + hash.digest('hex') !== release.digest) throw Error('업데이트 파일 SHA-256 검증에 실패했습니다.');
-    const archive = join(stage, 'release.tgz');
+    const archive = Buffer.concat(chunks);
+    // The gzip trailer reports the tar size. Recheck after extraction for block padding.
+    checkUpdateSpace(directory, archive.readUInt32LE(archive.length - 4));
     const app = join(stage, 'app');
-    await writeFile(archive, Buffer.concat(chunks));
     await mkdir(app);
-    await execute('tar', ['-xzf', archive, '--strip-components=1', '-C', app], { windowsHide: true, timeout: 60000 });
+    await new Promise((resolve, reject) => {
+      const tar = execFile('tar', ['-xzf', '-', '--strip-components=1', '-C', app],
+        {windowsHide:true, timeout:60000}, error => error ? reject(error) : resolve());
+      tar.stdin.on('error', reject);
+      tar.stdin.end(archive);
+    });
+    checkUpdateSpace(directory, 0);
     const info = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'));
     if (info.name !== manifest.name || info.version !== release.version) throw Error('패키지 버전이 일치하지 않습니다.');
     // Same-version downloads arrive fully verified and are published by atomic rename.

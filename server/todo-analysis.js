@@ -67,8 +67,9 @@ export function recordTodoAnalysis(workspace, thread, model) {
 export function createTodoAnalysis({ workspace, account, ai, emit, settings: currentSettings, prepare, roles, now=Date.now }) {
   const hour=3600000;
   const history=account && initializeMailHistory(workspace,now());
-  const clock=workspace.get('meta','todo-clock') || {id:'todo-clock',nextAt:now()+hour};
-  if (account) workspace.put('meta',clock);
+  const savedClock=workspace.get('meta','todo-clock');
+  const clock=savedClock || {id:'todo-clock',nextAt:now()+hour};
+  if (account && !savedClock) workspace.put('meta',clock);
   const state = { running:false, processed:0, total:0, added:0, error:null, warning:null, nextAt:clock.nextAt, lastAt:clock.lastAt };
   if (account && !workspace.get('meta', 'todo-identities-v1')) {
     workspace.transaction(() => {

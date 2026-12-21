@@ -1,6 +1,7 @@
 import {withMailbox,importMailbox} from './pop3.js';
 import {withImap,importImapInbox} from './provider-imap.js';
 import {findSentFolder} from './imap-sent.js';
+import {isStorageFull} from './storage.js';
 
 const drivers={pop3:withMailbox,imap:withImap};
 const denied=error=>error.code==='mail_login_required' || error.code==='EAUTH' || error.authenticationFailed===true;
@@ -41,7 +42,8 @@ export function createMailAccess({account,provider,credential,workspace},client=
       current[protocol]=success();
       return result;
     } catch (error) {
-      if (error.code==='draft_conflict' || error.code==='draft_save_unknown') throw error;
+      if (error.code==='draft_conflict' || error.code==='draft_save_unknown' ||
+          error.code==='storage_low' || isStorageFull(error)) throw error;
       current[protocol]=failure(error);
       if (error.code==='sent_folder_missing') throw error;
       throw Object.assign(Error(protocol.toUpperCase()+' '+current[protocol].detail),{code:denied(error)?'mail_login_required':'mail_connection_failed'});

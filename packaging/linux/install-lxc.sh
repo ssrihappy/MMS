@@ -13,15 +13,18 @@ for cmd in curl xz sha256sum tar flock useradd systemctl; do
     command -v "$cmd" >/dev/null || die "Required command missing: $cmd"
 done
 
-version=0.2.6
+version=0.2.7
 node_version=24.23.0
 case "$(uname -m)" in
-    x86_64) arch=x64; node_sha=2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369 ;;
-    aarch64|arm64) arch=arm64; node_sha=2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b ;;
+    x86_64) arch=x64; node_sha=2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369
+        binary_sha=20cde0b1c49e2e26eb1807a4db216f18b015dd4c94e7a04fcab6b1bbaed35ec7 ;;
+    aarch64|arm64) arch=arm64; node_sha=2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b
+        binary_sha=ebaf02f4cae1bc12b64920702fb2eb6691d96345438f4732505d6c0105c52580 ;;
     *) die "The system installer supports x86_64 and arm64. Use the npm package with a compatible Node.js on other architectures." ;;
 esac
-package_sha=3df84438a0ea6f023a83cf16be75617a76e8ef012105b8abf451bb571d2cf0c8
+package_sha=20cd2ecfbc0f6f09d9e80a34c807dfd81af3df94eafb72ec670b6efc2a054a96
 base=/opt/mms-lxc
+runtime="$base/node-$node_version-$arch"
 release="$base/mms-$version-node-$node_version-$arch"
 service=mms-lxc.service
 unit="/etc/systemd/system/$service"
@@ -45,16 +48,40 @@ trap 'exit 1' HUP INT TERM
 download() {
     curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' --output "$2" "$1"
 }
+verify_runtime() {
+    [ -f "$1/bin/node" ] && [ ! -L "$1/bin/node" ] &&
+    [ "$(stat -c '%u:%a' "$1/bin/node")" = '0:755' ] &&
+    (cd "$1" && printf '%s  %s\n' "$binary_sha" bin/node 0d3371e921ea91519c5fb046f169eb2fb3ac3a9cee53d06a7e87604425dc491b LICENSE | sha256sum --status -c -)
+}
+if [ ! -d "$runtime" ]; then
+    install -d -m 0755 "$tmp/node/bin"
+    # Older installers put a complete Node distribution in each version folder.
+    for old in "$base"/mms-*-node-"$node_version-$arch"/node; do
+        if verify_runtime "$old"; then
+            ln "$old/bin/node" "$tmp/node/bin/node"
+            install -m 0644 "$old/LICENSE" "$tmp/node/LICENSE"
+            break
+        fi
+    done
+    if [ ! -e "$tmp/node/bin/node" ]; then
+        prefix="node-v$node_version-linux-$arch"
+        node_file="$prefix.tar.xz"
+        download "https://nodejs.org/dist/v$node_version/$node_file" "$tmp/$node_file"
+        (cd "$tmp" && printf '%s  %s\n' "$node_sha" "$node_file" | sha256sum -c -)
+        tar --no-same-owner -xJf "$tmp/$node_file" --strip-components=1 -C "$tmp/node" "$prefix/bin/node" "$prefix/LICENSE"
+        rm -- "$tmp/$node_file"
+    fi
+    verify_runtime "$tmp/node" || die "Runtime verification failed."
+    mv -T "$tmp/node" "$runtime"
+fi
+verify_runtime "$runtime" || die "Runtime verification failed."
 if [ ! -d "$release" ]; then
-    node_file="node-v$node_version-linux-$arch.tar.xz"
     package="mms-mail-secretary-$version.tgz"
-    download "https://nodejs.org/dist/v$node_version/$node_file" "$tmp/$node_file"
     download "https://github.com/ssrihappy/MMS/releases/download/v$version/$package" "$tmp/$package"
-    (cd "$tmp" && printf '%s  %s\n' "$node_sha" "$node_file" "$package_sha" "$package" | sha256sum -c -)
-    install -d -m 0755 "$tmp/release/node" "$tmp/release/app"
-    tar --no-same-owner -xJf "$tmp/$node_file" --strip-components=1 -C "$tmp/release/node"
+    (cd "$tmp" && printf '%s  %s\n' "$package_sha" "$package" | sha256sum -c -)
+    install -d -m 0755 "$tmp/release/app"
     tar --no-same-owner -xzf "$tmp/$package" --strip-components=1 -C "$tmp/release/app"
-    [ "$("$tmp/release/node/bin/node" "$tmp/release/app/bin/mms.mjs" --version)" = "$version" ] || die "MMS version check failed."
+    [ "$("$runtime/bin/node" "$tmp/release/app/bin/mms.mjs" --version)" = "$version" ] || die "MMS version check failed."
     mv -T "$tmp/release" "$release"
 fi
 if ! getent passwd "$account" >/dev/null; then
@@ -65,7 +92,7 @@ install -d -m 0755 "$base/bin"
 cat >"$tmp/mms" <<EOF
 #!/bin/sh
 export MMS_DATA_DIR="\${MMS_DATA_DIR:-/var/lib/mms}"
-exec "$release/node/bin/node" "$release/app/bin/mms.mjs" "\$@"
+exec "$runtime/bin/node" "$release/app/bin/mms.mjs" "\$@"
 EOF
 chmod 0755 "$tmp/mms"
 if ! cmp -s "$tmp/mms" "$base/bin/mms"; then
@@ -85,8 +112,8 @@ StateDirectory=mms
 StateDirectoryMode=0700
 Environment=HOME=/var/lib/mms
 Environment=MMS_CLI_PATH=$base/bin/mms
-Environment=PATH=$release/node/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=$release/node/bin/node $release/app/bin/mms.mjs start --data-dir /var/lib/mms
+Environment=PATH=$runtime/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=$runtime/bin/node $release/app/bin/mms.mjs start --data-dir /var/lib/mms
 Restart=on-failure
 RestartSec=5
 UMask=0077
@@ -96,7 +123,7 @@ WantedBy=multi-user.target
 EOF
 
 if ! systemctl is-active --quiet "$service"; then
-    "$release/node/bin/node" -e "const s=require('node:net').createServer(); s.on('error', e=>{console.error('127.0.0.1:4317',e.message);process.exitCode=1}); s.listen(4317,'127.0.0.1',()=>s.close())"
+    "$runtime/bin/node" -e "const s=require('node:net').createServer(); s.on('error', e=>{console.error('127.0.0.1:4317',e.message);process.exitCode=1}); s.listen(4317,'127.0.0.1',()=>s.close())"
 fi
 if ! cmp -s "$tmp/unit" "$unit"; then
     install -m 0644 "$tmp/unit" "$unit"

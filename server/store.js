@@ -5,12 +5,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { accountRecord, openAccountStore } from './account-store.js';
 import { join } from 'node:path';
 import { replyDates } from '../shared/schedule.js';
+import { checkMailSpace } from './storage.js';
+import { clearOriginals, originalIds, readOriginal, writeOriginal } from './mail-storage.js';
 const workKind=kind=>['notes','todos','drafts'].includes(kind.split('/').at(-1));
 const observedDate="julianday(coalesce(json_extract(value,'$.observedAt'),json_extract(value,'$.receivedAt'),json_extract(value,'$.sentAt')))";
 const mailKinds="(kind GLOB '*/threads' OR kind GLOB '*/sent')";
 export function createStore(dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(`${dir}/mms.sqlite`);
+  if (!db.prepare('PRAGMA main.page_count').get().page_count) db.exec('PRAGMA main.auto_vacuum=INCREMENTAL');
   // Rollback journals keep a commit atomic across the attached mail and settings databases.
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, value TEXT, PRIMARY KEY(kind,id));');
   db.exec('CREATE TABLE IF NOT EXISTS mail_originals (mailbox TEXT, thread_id TEXT, source BLOB NOT NULL, PRIMARY KEY(mailbox, thread_id))');
@@ -33,10 +36,11 @@ export function createStore(dir) {
         db.prepare('DELETE FROM main.records WHERE kind=?').run(kind);
       }
       db.exec('PRAGMA main.user_version=2; COMMIT');
-    } catch(error) { db.exec('ROLLBACK'); throw error; }
+    } catch(error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error; }
   }
   return {
     db,
+    checkMailSpace: bytes => checkMailSpace(dir, bytes),
     ids(kind) { return db.prepare(`SELECT id FROM ${table(kind)} WHERE kind=?`).all(kind).map(r=>r.id).concat(accounts.list(kind).map(r=>r.id)); },
     list(kind) { return db.prepare(`SELECT value FROM ${table(kind)} WHERE kind=?`).all(kind).map(r=>JSON.parse(r.value)).concat(accounts.list(kind)); },
     get(kind,id) {
@@ -68,7 +72,8 @@ export function createStore(dir) {
           WHERE (json_extract(value,'$.threadId') IS NOT NULL OR json_extract(value,'$.sentId') IS NOT NULL)`);
         db.exec("DELETE FROM work.records WHERE (kind='drafts' OR kind LIKE '%/drafts') AND json_extract(value,'$.status')='sent'");
       }
-      db.exec("DELETE FROM mail_originals; DELETE FROM main.records WHERE NOT (kind='meta' AND id='pop3-cleanup-v1')");
+      clearOriginals(db);
+      db.exec("DELETE FROM main.records WHERE NOT (kind='meta' AND id='pop3-cleanup-v1')");
     },
     resetAccounts() { db.exec('DELETE FROM accounts.entries'); }
   };
@@ -93,7 +98,7 @@ export function seed(store) {
    if (welcome?.title === '이번 주 업무 메모' && !welcome.versions?.length && typeof welcome.body === 'string' && createHash('sha256').update(welcome.body).digest('hex') === '0d00eeb51cd356dd79e907254cf54a6fc51e5c5283f982bd16a19fdd01cbbe0e') store.remove('notes','welcome');
    store.put('meta',{id:'pop3-cleanup-v1',value:true});
    store.db.exec('COMMIT');
- } catch (error) { store.db.exec('ROLLBACK'); throw error; }
+ } catch (error) { if (store.db.isTransaction) store.db.exec('ROLLBACK'); throw error; }
 }
 export function markdown(todos){return periods.map(section=>`## ${section}\n`+todos.filter(t=>todoPeriod(t.section)===section&&!['suggested','dismissed'].includes(t.status)).map(t=>`- [${t.status==='done'?'x':' '}] ${t.text}${t.due?` due:${t.due}`:''}${t.tag?` #${t.tag}`:''}${t.threadId?` [메일](mms://thread/${t.threadId})`:''}`).join('\n')).join('\n\n');}
 
@@ -104,6 +109,7 @@ export function mailboxStore(store, account) {
   const sinceWhere=`FROM main.records WHERE kind=? AND ${mailKinds} AND ${observedDate} >= julianday(?)`;
   const personal = (kind, item) => ['todos', 'drafts'].includes(kind) && item && !item.threadId;
   return {
+    checkMailSpace:store.checkMailSpace,
     ids: kind => store.ids(kindFor(kind)),
     analysisMail(kind,since) {
       const rows=store.db.prepare(`SELECT value ${sinceWhere}`)
@@ -135,18 +141,23 @@ export function mailboxStore(store, account) {
         json_extract(value,'$.dismissedAt') IS NULL AND json_extract(value,'$.manualStatus') IS NOT 'done'`)
         .all(kindFor('sent'),new Date(since).toISOString()).map(row=>JSON.parse(row.value));
     },
-    originalIds:()=>store.db.prepare("SELECT thread_id FROM mail_originals WHERE mailbox=? AND thread_id NOT LIKE 'sent:%'").all(account).map(r=>r.thread_id),
-    getOriginal(id) {
-      const row = store.db.prepare('SELECT source FROM mail_originals WHERE mailbox=? AND thread_id=?').get(account, id);
-      return row ? Buffer.from(row.source.buffer, row.source.byteOffset, row.source.byteLength) : null;
-    },
-    putOriginal(id, source) {
-      store.db.prepare('INSERT OR REPLACE INTO mail_originals VALUES (?,?,?)').run(account, id, source);
+    originalIds:()=>originalIds(store.db,account),
+    getOriginal:id=>readOriginal(store.db,account,id),
+    putOriginal(id, original, recordBytes = 0) {
+      const data = ArrayBuffer.isView(original) ? {source:original} : original;
+      store.checkMailSpace(data.source.byteLength + recordBytes);
+      this.transaction(() => writeOriginal(store.db,account,id,data));
     },
     transaction(write) {
+      // Nested mailbox initialization participates in its caller's atomic commit.
+      if (store.db.isTransaction) return write();
       store.db.exec('BEGIN IMMEDIATE');
       try { write(); store.db.exec('COMMIT'); }
-      catch (error) { store.db.exec('ROLLBACK'); throw error; }
+      catch (error) {
+        // SQLITE_FULL may already have rolled back the transaction.
+        if (store.db.isTransaction) store.db.exec('ROLLBACK');
+        throw error;
+      }
     },
     list(kind) {
       const rows = store.list(kindFor(kind));

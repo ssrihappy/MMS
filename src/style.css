@@ -55,6 +55,20 @@
 .reset-option h3 { font-size:14px; margin:0 0 4px; }
 .reset-option p { color:#596981; font-size:12px; line-height:1.65; margin:0; }
 .reset-option .button { color:#a63737; flex-shrink:0; }
+.storage-heading,.storage-heading h2,.storage-heading button,.storage-free {display:flex;align-items:center;gap:7px}
+.storage-heading,.storage-free {justify-content:space-between;flex-wrap:wrap}
+.storage-heading h2 {font-size:15px;margin:0}
+.storage-heading button {font-size:12px;color:#3d5c89}
+.storage-free {margin:16px 0 12px;padding:13px 16px;color:#204fa4;background:#eff5ff;border-radius:9px;font-variant-numeric:tabular-nums}
+.storage-free.low {color:#953326;background:#fff0ed}
+.storage-free strong {font-size:15px}
+.storage-free span {font-size:12px}
+.storage-stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(110px,100%),1fr));gap:12px;padding:5px 0 16px;border-bottom:1px solid var(--line)}
+.storage-stats dt,.storage-panel p {font-size:12px;color:#53647b;line-height:1.65;word-break:keep-all}
+.storage-stats dd {font-size:15px;font-weight:650;margin:4px 0 0;font-variant-numeric:tabular-nums}
+.storage-panel p {margin:6px 0}
+.storage-panel p.warning {color:#a63737}
+.storage-panel .button {margin-top:9px}
 .mail-row:has(.archive-action) .row-actions { margin-inline: 0 10px; }
 .mail-row:has(.archive-action) .row-actions button { display: grid; place-items: center; width: 28px; height: 30px; padding: 0; }
 @media (hover: none) {

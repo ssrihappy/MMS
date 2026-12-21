@@ -53,13 +53,14 @@ export async function startManaged({ desktop = false } = {}) {
           child.on('message', message => {
             if (message?.type === 'ready' && message.version === version) {
               try {
+                const previous = active;
                 if (version !== active) {
                   selectVersion(directory, version);
                   active = version;
                 }
                 ready = true;
                 clearTimeout(startup);
-                if (child.connected) child.send({ type: 'active' });
+                if (child.connected) child.send({ type: 'active', previous });
               } catch (error) {
                 console.error(error.message);
                 child.kill('SIGKILL');

@@ -43,7 +43,7 @@ export function openAccountStore(db,dir) {
   db.exec('BEGIN IMMEDIATE');
   let key;
   try { key=encryptionKey(db,dir); db.exec('COMMIT'); }
-  catch(error) { db.exec('ROLLBACK'); throw error; }
+  catch(error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error; }
   const hash=(...parts)=>createHmac('sha256',key).update(JSON.stringify(parts)).digest();
   const get=db.prepare('SELECT lookup,payload FROM accounts.entries WHERE bucket=? AND lookup=?');
   const list=db.prepare('SELECT lookup,payload FROM accounts.entries WHERE bucket=?');

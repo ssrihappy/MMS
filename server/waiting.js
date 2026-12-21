@@ -109,17 +109,21 @@ export function createWaiting({workspace,account,collectSent,ai,emit,inboxThread
       const start=now();
       const last=workspace.get('meta','sent-sync');
       lastAttempt=start;
+      workspace.checkMailSpace();
       workspace.put('meta',{...last,id:'sent-sync',attemptedAt:start});
       const initialSince=history.sentSince;
       const since=Math.max(initialSince,last?.coveredAt ?? initialSince);
       const committed=new Set();
       const persist=mail=>{
+        workspace.checkMailSpace(Buffer.byteLength(JSON.stringify(mail)));
         workspace.transaction(()=>recordSent(workspace,mail));
         committed.add(mail);
       };
       const {messages,method}=await collectSent({...config,since,initialSince,checkedAt:start},workspace,interactive,background,persist);
+      const remaining=messages.filter(item=>!committed.has(item));
+      workspace.checkMailSpace(remaining.reduce((bytes,mail)=>bytes+Buffer.byteLength(JSON.stringify(mail)),0));
       workspace.transaction(()=>{
-        for (const item of messages) if (!committed.has(item)) recordSent(workspace,item);
+        for (const item of remaining) recordSent(workspace,item);
         state.lastAt=new Date(now()).toISOString();
         state.method=method;
         workspace.put('meta',{id:'sent-sync',attemptedAt:start,lastAt:state.lastAt,method,connected:true,

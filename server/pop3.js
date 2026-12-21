@@ -3,6 +3,7 @@ import { appPassword } from './mailplug-auth.js';
 import { createHash } from 'node:crypto';
 import { simpleParser } from 'mailparser';
 import { initializeMailHistory } from './mail-history.js';
+import { prepareOriginal } from './mail-storage.js';
 
 const host = 'pop3.mailplug.co.kr';
 const authError = () => Object.assign(Error('POP3 로그인에 실패했습니다. 메일 주소, 등록한 앱 비밀번호와 웹메일의 POP3 사용 설정을 확인해 주세요.'), { code: 'mail_login_required' });
@@ -125,6 +126,7 @@ export async function replySource(workspace,thread) {
 
 export async function restoreOriginal(workspace, account, id, password) {
   let source=workspace.getOriginal(id);
+  const cached=!!source;
   if (!source) {
     if (!password) throw Error('첨부파일을 가져오려면 메일 계정에 다시 로그인해 주세요.');
     source=await withMailbox(account,async box=>{
@@ -134,10 +136,14 @@ export async function restoreOriginal(workspace, account, id, password) {
     },{password});
   }
   const mail = await parseOriginal(source);
+  const data = cached ? null : await prepareOriginal(source);
   workspace.transaction(() => {
     const thread = workspace.get('threads', id);
-    workspace.putOriginal(id, source);
-    workspace.put('threads', { ...thread, body: mail.text || '', attachments: attachmentsOf(mail) });
+    const next = { ...thread, body: mail.text || '', attachments: attachmentsOf(mail) };
+    const bytes = Buffer.byteLength(JSON.stringify(next));
+    if (data) workspace.putOriginal(id, data, bytes);
+    else workspace.checkMailSpace(bytes);
+    workspace.put('threads', next);
   });
 }
 
@@ -214,8 +220,9 @@ export async function importMailbox(box, store, account, limit, now=Date.now()) 
       state: 'open', tag: '받은메일', receivedAt: date.toISOString(), time: date.toLocaleString('ko-KR'),
       source: box.source || 'pop3', recipients, replyTo, references, observedAt:new Date().toISOString(), importedAt: new Date(now).toISOString(), analysis: '본문 규칙 분류', messageId: headers.get('message-id') || null,
       replyToIds:[mail.inReplyTo,...[mail.references || []].flat()].filter(Boolean),attachments: attachmentsOf(mail) };
+    const original = await prepareOriginal(source);
     store.transaction(() => {
-      store.putOriginal(id, source);
+      store.putOriginal(id, original, Buffer.byteLength(JSON.stringify(thread)));
       if (!initial.has(id) && initialCutoff == null) {
         const last = store.get('meta','inbox-arrival');
         thread.arrivalSequence = Math.max(Date.now(), (last?.sequence || 0) + 1);

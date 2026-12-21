@@ -20,19 +20,22 @@ export function createVault(directory,store) {
       try {
         for (const [id,value] of Object.entries(entries)) store.put('credentials',{id,value});
         store.db.exec('COMMIT');
-      } catch(error) { store.db.exec('ROLLBACK'); throw error; }
+      } catch(error) { if (store.db.isTransaction) store.db.exec('ROLLBACK'); throw error; }
       clearLegacy();
     }
+  }
+  // SQLite transactions must see write failures synchronously, before COMMIT.
+  function setSync(key,value) {
+    if (locked) throw Error('이전 자격증명을 열 수 없습니다. 저장할 때 사용한 Windows 계정에서 실행해 주세요.');
+    if (!persistent) { if(value===null)temporary.delete(key); else temporary.set(key,value); }
+    else if(value===null)store.remove('credentials',key);
+    else store.put('credentials',{id:key,value});
   }
   return {
     persistent, get locked(){return locked;},
     get(key) { return persistent?store.get('credentials',key)?.value ?? null:temporary.get(key) ?? null; },
-    async set(key,value) {
-      if (locked) throw Error('이전 자격증명을 열 수 없습니다. 저장할 때 사용한 Windows 계정에서 실행해 주세요.');
-      if (!persistent) { if(value===null)temporary.delete(key); else temporary.set(key,value); }
-      else if(value===null)store.remove('credentials',key);
-      else store.put('credentials',{id:key,value});
-    },
+    setSync,
+    async set(key,value) { setSync(key,value); },
     clearSession() { clearLegacy(); temporary.clear(); locked=false; }
   };
 }
