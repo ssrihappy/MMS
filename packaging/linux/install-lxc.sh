@@ -22,7 +22,7 @@ case "$(uname -m)" in
         binary_sha=ebaf02f4cae1bc12b64920702fb2eb6691d96345438f4732505d6c0105c52580 ;;
     *) die "The system installer supports x86_64 and arm64. Use the npm package with a compatible Node.js on other architectures." ;;
 esac
-package_sha=20cd2ecfbc0f6f09d9e80a34c807dfd81af3df94eafb72ec670b6efc2a054a96
+package_sha=a2adb02c568d67e5baf30608f2380f92afa2ea217801c920b0a826459a45673e
 base=/opt/mms-lxc
 runtime="$base/node-$node_version-$arch"
 release="$base/mms-$version-node-$node_version-$arch"

@@ -67,9 +67,13 @@ const completedRetentionMs=24*60*60*1000;
 
 export function createWaiting({workspace,account,collectSent,ai,emit,inboxThreads=since=>workspace.analysisMail('threads',since),now=Date.now}) {
   const history=account && initializeMailHistory(workspace,now());
-  workspace.transaction(()=>{
-    for (const d of workspace.list('drafts')) if (d.status==='sent' && d.sentFrom===account) archiveSentDraft(workspace,d);
-    for (const mail of workspace.list('sent')) {
+  const archived=workspace.list('drafts').filter(d=>d.status==='sent' && d.sentFrom===account);
+  const legacy=workspace.list('sent').filter(m=>m.manualStatus==='on_hold' || (m.manualStatus==='done' && !m.completedAt));
+  if (archived.length || legacy.length) workspace.transaction(()=>{
+    for (const d of archived) archiveSentDraft(workspace,d);
+    for (const {id} of legacy) {
+      const mail=workspace.get('sent',id);
+      if (!mail) continue;
       if (mail.manualStatus==='on_hold') delete mail.manualStatus;
       else if (mail.manualStatus==='done' && !mail.completedAt) mail.completedAt=new Date(now()).toISOString();
       else continue;

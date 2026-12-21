@@ -13,20 +13,33 @@ export function windowsProtect(bytes, decrypt=false) {
   return Buffer.from(result.stdout.trim(),'base64');
 }
 
-function encryptionKey(db,dir) {
+function readKey(db,dir) {
   if (process.platform==='win32') {
     const existing=db.prepare('SELECT wrapped FROM accounts.keyring WHERE id=1').get();
-    if (existing) return windowsProtect(existing.wrapped,true);
-    const key=randomBytes(32);
-    db.prepare('INSERT INTO accounts.keyring VALUES (1,?)').run(windowsProtect(key));
-    return key;
+    return existing ? windowsProtect(existing.wrapped,true) : null;
   }
-  const path=join(dir,'accounts.key');
-  try { return readFileSync(path); } catch(error) { if(error.code!=='ENOENT')throw error; }
-  if (db.prepare('SELECT 1 FROM accounts.entries LIMIT 1').get()) throw Error('계정 설정 암호화 키가 없습니다.');
-  const key=randomBytes(32);
-  writeFileSync(path,key,{flag:'wx',mode:0o600});
-  return key;
+  try { return readFileSync(join(dir,'accounts.key')); }
+  catch(error) { if(error.code!=='ENOENT')throw error; return null; }
+}
+
+function encryptionKey(db,dir) {
+  // Even an empty IMMEDIATE transaction across attached databases can require
+  // a super-journal at COMMIT. Do not lock for writing just to read an existing key.
+  const existing=readKey(db,dir);
+  if (existing?.length===32) return existing;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    let key=readKey(db,dir);
+    if (key && key.length!==32) throw Error('계정 설정 암호화 키를 확인할 수 없습니다.');
+    if (!key) {
+      if (db.prepare('SELECT 1 FROM accounts.entries LIMIT 1').get()) throw Error('계정 설정 암호화 키가 없습니다.');
+      key=randomBytes(32);
+      if (process.platform==='win32') db.prepare('INSERT INTO accounts.keyring VALUES (1,?)').run(windowsProtect(key));
+      else writeFileSync(join(dir,'accounts.key'),key,{flag:'wx',mode:0o600});
+    }
+    db.exec('COMMIT');
+    return key;
+  } catch(error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error; }
 }
 
 export function accountRecord(kind,id) {
@@ -40,10 +53,7 @@ export function openAccountStore(db,dir) {
   db.exec(`PRAGMA accounts.secure_delete=ON;
     CREATE TABLE IF NOT EXISTS accounts.keyring(id INTEGER PRIMARY KEY, wrapped BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS accounts.entries(bucket BLOB, lookup BLOB, payload BLOB NOT NULL, PRIMARY KEY(bucket,lookup));`);
-  db.exec('BEGIN IMMEDIATE');
-  let key;
-  try { key=encryptionKey(db,dir); db.exec('COMMIT'); }
-  catch(error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error; }
+  const key=encryptionKey(db,dir);
   const hash=(...parts)=>createHmac('sha256',key).update(JSON.stringify(parts)).digest();
   const get=db.prepare('SELECT lookup,payload FROM accounts.entries WHERE bucket=? AND lookup=?');
   const list=db.prepare('SELECT lookup,payload FROM accounts.entries WHERE bucket=?');

@@ -5,6 +5,8 @@ const conflict=message=>Object.assign(Error(message),{status:409});
 const uncertain='웹메일 임시보관함에서 저장 결과를 확인해 주세요.';
 
 export function recoverDraftTransfers(db) {
+  if (!db.prepare(`SELECT 1 FROM work.records WHERE kind LIKE 'pop3/%/drafts'
+    AND json_extract(value,'$.status') IN ('sending','preparing_transfer','saving_remote') LIMIT 1`).get()) return;
   db.prepare("UPDATE work.records SET value=json_set(value,'$.status','save_unknown','$.sendError',?) WHERE kind LIKE 'pop3/%/drafts' AND json_type(value,'$.imapPending')='object' AND json_extract(value,'$.status') IN ('saving_remote','preparing_transfer')").run(uncertain);
   const update=db.prepare("UPDATE work.records SET value=json_set(value,'$.status',?,'$.sendError',?) WHERE kind LIKE 'pop3/%/drafts' AND json_extract(value,'$.status')=?");
   update.run('send_unknown','이전 버전에서 발송 결과를 확인하지 못했습니다. 웹메일의 보낸메일함을 확인하세요.','sending');

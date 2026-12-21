@@ -7,10 +7,42 @@ import {syncBuiltinESMExports} from 'node:module';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {createStore,mailboxStore} from '../server/store.js';
 import {createMailAccess} from '../server/mail-access.js';
 import {createWaiting} from '../server/waiting.js';
 import {isStorageFull} from '../server/storage.js';
+import {createTodoAnalysis} from '../server/todo-analysis.js';
+import {recoverDraftTransfers} from '../server/draft-transfer.js';
+
+test('reopening an initialized account and mailbox needs no write transaction',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'mms-no-journal-'));
+  const account='cached@example.test';
+  const open=store=>{
+    const workspace=mailboxStore(store,account);
+    createWaiting({workspace,account});
+    createTodoAnalysis({workspace,account});
+    recoverDraftTransfers(store.db);
+  };
+  let store=createStore(dir);
+  try {
+    store.put('credentials',{id:'mail:'+account,value:{password:'fixture'}});
+    open(store);
+    store.db.close();
+    const exec=DatabaseSync.prototype.exec;
+    t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+      assert.doesNotMatch(sql,/BEGIN IMMEDIATE/i);
+      return exec.call(this,sql);
+    });
+    store=createStore(dir);
+    store.db.exec('PRAGMA query_only=ON');
+    open(store);
+    assert.equal(store.get('credentials','mail:'+account).value.password,'fixture');
+  } finally {
+    if (store.db.isOpen) store.db.close();
+    rmSync(dir,{recursive:true,force:true,maxRetries:3});
+  }
+});
 
 // Exhaust a test AUTOINCREMENT sequence to make SQLite itself raise SQLITE_FULL
 // from the selected write, without consuming space on the developer's disk.
